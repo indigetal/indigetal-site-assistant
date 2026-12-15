@@ -37,3 +37,5 @@ register_activation_hook( __FILE__, array( \Indigetal\SiteAssistant\Capabilities
 add_action( 'init', array( \Indigetal\SiteAssistant\Capabilities::class, 'maybe_sync' ) );
 add_action( 'wp_abilities_api_categories_init', array( \Indigetal\SiteAssistant\Abilities\Registry::class, 'register_categories' ) );
 add_action( 'wp_abilities_api_init', array( \Indigetal\SiteAssistant\Abilities\Registry::class, 'register_abilities' ) );
+add_filter( 'mcp_adapter_create_default_server', '__return_false' );
+add_action( 'mcp_adapter_init', array( \Indigetal\SiteAssistant\Mcp\Server::class, 'register' ) );
