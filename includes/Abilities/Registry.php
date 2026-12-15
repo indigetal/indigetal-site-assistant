@@ -24,6 +24,7 @@ final class Registry {
 	private static function classes(): array {
 		return array(
 			Review\GetEnvironment::class,
+			Review\ListRegistry::class,
 		);
 	}
 

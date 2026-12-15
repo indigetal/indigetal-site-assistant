@@ -24,6 +24,12 @@ abstract class Ability {
 	private const GUIDANCE = 'The output is the site\'s saved configuration, not rendered pages. When answering, cite what you read: post ids, block ids, hooks, or file and line.';
 
 	/**
+	 * Default and maximum `limit` for list abilities.
+	 */
+	public const LIMIT_DEFAULT = 100;
+	public const LIMIT_MAX     = 500;
+
+	/**
 	 * Ability name, `indigetal/<slug>`.
 	 */
 	abstract public function name(): string;
@@ -102,6 +108,34 @@ abstract class Ability {
 				),
 				'show_in_rest' => false,
 			),
+		);
+	}
+
+	/**
+	 * Schema for the `limit` input shared by list abilities. Values above LIMIT_MAX are rejected.
+	 */
+	protected function limit_schema(): array {
+		return array(
+			'type'        => 'integer',
+			'minimum'     => 1,
+			'maximum'     => self::LIMIT_MAX,
+			'default'     => self::LIMIT_DEFAULT,
+			'description' => __( 'Maximum number of items to return (1-500, default 100). The result reports the total and whether it was truncated.', 'indigetal-site-assistant' ),
+		);
+	}
+
+	/**
+	 * Cuts a list to $limit. Keys are dropped, so the items always encode as a JSON list.
+	 *
+	 * @param array $items Items after any search filter; `total` counts them.
+	 * @param int   $limit Maximum number of items to keep.
+	 * @return array{total: int, truncated: bool, items: list<mixed>}
+	 */
+	protected function list_result( array $items, int $limit ): array {
+		return array(
+			'total'     => count( $items ),
+			'truncated' => count( $items ) > $limit,
+			'items'     => array_slice( array_values( $items ), 0, $limit ),
 		);
 	}
 

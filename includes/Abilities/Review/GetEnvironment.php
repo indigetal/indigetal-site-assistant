@@ -8,6 +8,7 @@
 namespace Indigetal\SiteAssistant\Abilities\Review;
 
 use Indigetal\SiteAssistant\Abilities\Ability;
+use Indigetal\SiteAssistant\Support\PathGuard;
 use WP_Error;
 
 defined( 'ABSPATH' ) || exit;
@@ -84,7 +85,7 @@ final class GetEnvironment extends Ability {
 		$list = array();
 		foreach ( $plugins as $file => $data ) {
 			$item = array(
-				'file'    => self::relative( $dir . '/' . $file ),
+				'file'    => PathGuard::relative( $dir . '/' . $file ),
 				'name'    => $data['Name'],
 				'version' => $data['Version'],
 			);
@@ -124,14 +125,5 @@ final class GetEnvironment extends Ability {
 			),
 			'installed' => $installed,
 		);
-	}
-
-	/**
-	 * Path relative to ABSPATH, or null when the path is outside it.
-	 */
-	private static function relative( string $path ): ?string {
-		$root = wp_normalize_path( ABSPATH );
-		$path = wp_normalize_path( $path );
-		return str_starts_with( $path, $root ) ? substr( $path, strlen( $root ) ) : null;
 	}
 }
