@@ -25,6 +25,7 @@ final class Registry {
 		return array(
 			Review\GetEnvironment::class,
 			Review\ListRegistry::class,
+			Review\GetObject::class,
 		);
 	}
 

@@ -172,3 +172,155 @@ The AI is told to search a block's name to get its attributes, defaults and rend
   "categories": [ "call-to-action" ]
 }
 ```
+
+## `indigetal/get-object`
+
+Reads one saved object: a post of any type (including Content Blocks, patterns and templates), a term, or an option from a short allowlist. It returns what is saved, with secrets masked.
+
+Questions it answers: "What meta and settings does this Content Block have?", "Which posts are children of this page?", "Which theme settings are saved?", "What is the permalink structure?"
+
+**Input:**
+
+| Field | Required | Contents |
+|---|---|---|
+| `type` | yes | `post`, `term` or `option`. |
+| `id` | for a post or term, `id` or `slug` | The post or term id. |
+| `slug` | for a post or term, `id` or `slug` | The post or term slug, when the id is unknown. A term slug needs `taxonomy`. |
+| `taxonomy` | with a term slug | The term's taxonomy. With a term id it is optional; if given, the term must be in it. |
+| `name` | for an option | The option name. Only allowlisted options can be read (see Options). |
+| `keys` | no | For a large option: the top-level keys to read (see Large options). |
+| `limit` | no | Most children to return for a post, 1–500. Default 100. |
+
+Give either `id` or `slug`, not both. Inputs that don't apply to the type are ignored, for example `keys` with a post.
+
+### What the AI can read
+
+- **Any post, in any status.** Drafts, pending, scheduled, private and password-protected posts are returned in full, content included. Only the post's password is masked.
+- **Any term**, with all its meta.
+- **Only allowlisted options.** Plugins store their settings pages as options, so plugin settings, including API keys and license keys, stay out of reach unless you add their option to the allowlist.
+- **Never** user records or user meta. Posts show their author as an id only.
+
+A secret saved in a custom field or a block setting is masked only when its name matches the masking rules below. If a field holding a secret has an unusual name, the AI can read it.
+
+### Posts
+
+**Output:**
+
+| Field | Contents |
+|---|---|
+| `fields` | The post's database fields: id, title, type, status, slug, author id, dates, parent, menu order and so on. The content is not repeated here. `post_password` shows `[redacted]` when a password is set. |
+| `content` | The saved block markup, exactly as stored. If a block setting had to be masked, the content is rebuilt with the masked value in place. |
+| `content_redacted` | `true` when a block setting in the content was masked. A rebuilt content may not match the saved text character for character (for example `&` can appear as `&`), even outside the masked setting. |
+| `meta` | Every custom field, unserialized, with secrets masked. A field with one value shows that value; a field with several values shows a list. |
+| `multi_value_keys` | The fields that have several values. |
+| `terms` | For each taxonomy of the post type: the post's terms, each with `id`, `slug` and `name`. |
+| `children` | Direct children of any type: `total`, `truncated` and `items` (`id`, `post_type`, `post_status`), in menu order, then id. Trashed posts, auto-drafts and revisions are left out. |
+| `revision_count` | How many revisions the post has. |
+
+**Finding a post by slug:** every registered post type is searched. A draft may have no slug until it is published, so look it up by id instead. When several posts share a slug, the error lists them so the AI can ask again by id. Trashed posts and auto-drafts are not found by slug, and neither are posts of a post type that is no longer registered (for example, after its plugin was deactivated). Those posts are also left out of `children`.
+
+### Terms
+
+**Output:** `fields` (the term's database fields: `term_id`, `name`, `slug`, `taxonomy`, `description`, `parent`, `count` and so on), `meta` and `multi_value_keys` as for posts, and `children_count`, the number of direct child terms.
+
+A term in a taxonomy that is no longer registered comes back as not found. When the same term id belongs to two taxonomies, the error asks for `taxonomy`.
+
+Other plugins that change WordPress queries can change `children` and `children_count`.
+
+### Options
+
+**Allowlist:** `home`, `siteurl`, `blogname`, `permalink_structure`, `show_on_front`, `page_on_front`, `page_for_posts`, `posts_per_page`, `template`, `stylesheet`, `gspb_template_replace` (GreenShift's template replacements) and `theme_mods_` followed by the active theme's folder name (the theme's Customizer settings, which hold Blocksy's settings).
+
+**Output:** `name`, `exists` (`false` when the option is not saved, with `value` `null`), `value` with secrets masked, and `value_omitted`.
+
+Asking for any other option returns an error that lists the allowed names.
+
+**Adding an option.** There is no wp-admin screen for this. Add the option name with the `indigetal_assistant_option_allowlist` filter, for example in a must-use plugin (`wp-content/mu-plugins/site-assistant-options.php`):
+
+```php
+<?php
+add_filter( 'indigetal_assistant_option_allowlist', function ( $allowed ) {
+	$allowed[] = 'my_plugin_settings';
+	return $allowed;
+} );
+```
+
+An added option is still masked by key name, but check what it holds before you add it: the AI will read everything else in it.
+
+### Large options
+
+The theme settings option can be very large (around 90 KB on a Blocksy site, mostly the header and footer builder layouts). To save the AI's context:
+
+- **Without `keys`:** an option that holds a list of settings and is larger than 16 KB is not returned whole. Instead, `value` is `null`, `value_omitted` is `true`, `value_bytes` gives its total size, and `key_bytes` lists each top-level setting with its approximate size in bytes. Every other option is returned whole, with `value_omitted` `false`.
+- **With `keys`:** `value` holds just those settings, in the order asked. Any that aren't found are listed in `missing_keys`. If none are found, the result is the same as without `keys`, so the AI sees the full list of settings and can ask again. `keys` on an option that holds a single value, such as `permalink_structure`, returns an error.
+
+**For theme settings:** a theme usually saves a setting only after it has been changed in the Customizer. So if a setting is missing, the site has no saved value for it and the theme's default applies, as long as the name is a real setting of the theme. If it isn't, the AI asked for the wrong name.
+
+### What is masked
+
+Masked values show as `[redacted]`. The key name is always kept, so the AI can see that a value exists and ask you for it. Empty values are not masked, so "not set" still shows.
+
+**Custom fields, term meta and options.** A key is masked when any part of it (`name[sub][key]` counts as three parts):
+
+- contains one of: `password`, `passwd`, `passphrase`, `secret`, `token`, `apikey`, `api_key`, `api-key`, `privatekey`, `private_key`, `private-key`, `licensekey`, `license_key`, `licence_key`, `credential`, `activation_key`, `auth_key`, `authkey`, `session_token`, `bearer`, `oauth`, `jwt`, `encryption`, `mail_key`, `capabilities`, `user_level`, `user_pass`, `smtp`, `webhook`;
+- has a word, split at anything other than letters and digits, equal to one of: `pass`, `pwd`, `pw`, `key`, `keys`, `salt`, `nonce`, `hash`, `otp`, `totp`, `mfa`, `2fa`, `cookie`, `cvv`, `iban`;
+- ends in `api` (for example `openaiapi`);
+- or contains `license` or `licence`.
+
+This hides some harmless values too, such as `license_status` or `rest_api`.
+
+**GreenShift's API connector**, wherever its settings are saved:
+
+- request headers keep their names and have their values masked;
+- `apiBody` is masked whole;
+- in an `apiUrl` text, a password in the address (`https://user:[redacted]@host`) and the value of each query parameter whose name matches the rules above are masked, for example `?key=[redacted]&format=json`.
+
+**Block settings in post content** get the connector rules and the first list above only, so settings such as a query's `meta_key` stay visible. The content is checked only when it contains a connector setting name or a word from the first list.
+
+**Not detected:**
+
+- text inside a block's HTML, as opposed to its settings;
+- a secret saved as JSON text or as serialized text inside another value;
+- in post content, a header setting with another name, such as `customHeaders`, when nothing else in the content triggers the check.
+
+`content_redacted: false` means no block setting needed masking, not that the content holds no secrets.
+
+### Errors
+
+| Code | When |
+|---|---|
+| `indigetal_assistant_unknown_type` | `type` is not `post`, `term` or `option`. |
+| `indigetal_assistant_missing_identifier` | Neither or both of `id` and `slug`, a post slug with no usable characters, or a term slug without `taxonomy`. |
+| `indigetal_assistant_not_found` | No post or term matches. |
+| `indigetal_assistant_ambiguous_slug` | Several posts share the slug. The error lists them. |
+| `indigetal_assistant_unknown_taxonomy` | `taxonomy` is not registered. |
+| `indigetal_assistant_ambiguous_term` | The term id belongs to several taxonomies. Ask again with `taxonomy`. |
+| `indigetal_assistant_option_not_allowed` | The option is not on the allowlist. The error lists the allowed names. |
+| `indigetal_assistant_option_not_array` | `keys` was given for an option that holds a single value. |
+
+**Example:** `{"type": "option", "name": "theme_mods_my-child-theme"}` (values are placeholders):
+
+```json
+{
+  "type": "option",
+  "name": "theme_mods_my-child-theme",
+  "exists": true,
+  "value": null,
+  "value_omitted": true,
+  "value_bytes": 90000,
+  "key_bytes": { "header_placements": 34000, "footer_placements": 6700, "custom_logo": 2 }
+}
+```
+
+Then `{"type": "option", "name": "theme_mods_my-child-theme", "keys": ["custom_logo", "my_guessed_setting"]}` returns:
+
+```json
+{
+  "type": "option",
+  "name": "theme_mods_my-child-theme",
+  "exists": true,
+  "value": { "custom_logo": 12 },
+  "value_omitted": false,
+  "missing_keys": [ "my_guessed_setting" ]
+}
+```

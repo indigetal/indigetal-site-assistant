@@ -4,7 +4,7 @@ Indigetal Site Assistant is a WordPress plugin that lets an AI assistant read ho
 
 ## Status
 
-Version 0.1.0 is an early release with two abilities: `indigetal/get-environment` and `indigetal/list-registry`. The recommended client is Claude Code. Web apps such as claude.ai cannot connect to the MCP Adapter today.
+Version 0.1.0 is an early release with three abilities: `indigetal/get-environment`, `indigetal/list-registry` and `indigetal/get-object`. The recommended client is Claude Code. Web apps such as claude.ai cannot connect to the MCP Adapter today.
 
 ## Requirements
 
