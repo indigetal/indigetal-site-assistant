@@ -72,7 +72,7 @@ final class ListRegistry extends Ability {
 	}
 
 	public function description(): string {
-		return __( 'Lists what is registered on the site, one kind at a time: post types and taxonomies with their registration settings (archive, hierarchy, rewrite slug, query var, REST exposure, attached taxonomies or object types); block types (names only unless `search` matches 10 or fewer blocks: search a block name, such as `greenshift-blocks/querygrid`, to get its attribute schemas, defaults and render callback); and block variations registered in PHP (variations registered only in editor JavaScript are not visible); and registered block patterns (name, title, source, categories, inserter, block, post and template types, and file path when registered from a file; never content; a missing `inserter` means true) and user patterns (`wp_block` posts in any status except trash, matched on title) with sync status, overridable blocks and whether partially synced (synced with at least one overridable block); shortcodes with their callbacks; REST routes with namespace and methods; saved rewrite rules (read from the stored option, never regenerated); image sizes; roles with granted capabilities; nav menus with their theme locations; sidebars with their widget ids; and cron events (hook, next run in UTC, schedule; no arguments). Filter by name with `search`.', 'indigetal-site-assistant' );
+		return __( 'Lists what is registered on the site, one kind at a time: post types and taxonomies with their registration settings (archive, hierarchy, rewrite slug, query var, REST exposure, attached taxonomies or object types); block types (names only unless `search` matches 10 or fewer blocks: search a block name, such as `greenshift-blocks/querygrid`, to get its attribute schemas, defaults and render callback); and block variations registered in PHP (variations registered only in editor JavaScript are not visible); and registered block patterns (name, title, source, categories, inserter, block, post and template types, and file path when registered from a file; never content; a missing `inserter` means true) and user patterns (`wp_block` posts in any status except trash and auto-draft, matched on title) with sync status, overridable blocks and whether partially synced (synced with at least one overridable block); shortcodes with their callbacks; REST routes with namespace and methods; saved rewrite rules (read from the stored option, never regenerated); image sizes; roles with granted capabilities; nav menus with their theme locations; sidebars with their widget ids; and cron events (hook, next run in UTC, schedule; no arguments). Filter by name with `search`.', 'indigetal-site-assistant' );
 	}
 
 	public function input_schema(): array {
@@ -126,7 +126,7 @@ final class ListRegistry extends Ability {
 	}
 
 	/**
-	 * User patterns (`wp_block` posts in any status but trash), filtered on title before the
+	 * User patterns (`wp_block` posts in any status but trash or auto-draft), filtered on title before the
 	 * limit is applied, so `total` counts every match. Content is parsed only for kept posts.
 	 */
 	private function user_patterns( string $search, int $limit ): array {
