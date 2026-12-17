@@ -325,6 +325,65 @@ Then `{"type": "option", "name": "theme_mods_my-child-theme", "keys": ["custom_l
 }
 ```
 
+## `indigetal/inspect-blocks`
+
+In the WordPress block editor, select a block to see its settings in the sidebar. To ask how those settings are saved, give the AI the post or Content Block's id and ask it to inspect the blocks. The ability's output is returned to the AI; it is not a screen in wp-admin. The AI can compare the output with what you see in the editor and cite the post and block ids.
+
+The ability reads the saved block tree of a post, Content Block, or pattern. It does not read unsaved editor changes or render the page. For a GreenShift block, you can also ask for its block id to narrow the result.
+
+**Input:**
+
+| Field | Required | Contents |
+|---|---|---|
+| `post_id` | yes | The post id, a positive integer. |
+| `block_id` | no | A non-empty GreenShift block id. Returns all matches in depth-first order; copies can share an id. |
+| `max_depth` | no | A non-negative integer limiting the returned tree's depth. Each returned root is depth 0. Without it, the tree is not cut by this setting. |
+
+**Output:** `post_id` and `tree`, a list of blocks. When `block_id` is given, the list contains each matching node, with its original path. A missing post or a block id not found in it returns `indigetal_assistant_not_found`.
+
+Each node has `path` (a chain of zero-based positions), `blockName`, `attrs` and `inner_blocks`. Freeform content is kept as a node with a null `blockName`. A block whose saved attribute JSON could not be parsed has `attrs: null`. Unknown block types are marked `unregistered`.
+
+### Saved settings and defaults
+
+For registered block types, `attrs` includes every registered attribute and every saved key, including saved keys absent from the schema. Each has a `source`:
+
+- `saved`: the value is present in the saved block. The editor may have saved it automatically; it does not necessarily mean someone changed it deliberately.
+- `schema_default`: the key was not saved and the block's server-side registered schema supplies the value.
+- `unset`: the key was not saved and the schema supplies no non-null default. The editor may still show its own default.
+
+A saved value can fail WordPress's schema validation when the block renders, in which case WordPress can use its default instead. The `saved` label describes storage, not a guarantee of rendered behavior. Editor defaults and render-time defaults can also differ from the registered schema.
+
+**Example** (shortened, with placeholder ids):
+
+```json
+{
+  "post_id": 123,
+  "tree": [{
+    "path": [0],
+    "blockName": "greenshift-blocks/querygrid",
+    "attrs": {
+      "id": { "source": "saved", "value": "gsbp-example" },
+      "show": { "source": "saved", "value": 20 },
+      "offset": { "source": "schema_default", "value": "" },
+      "align": { "source": "unset" }
+    },
+    "inner_blocks": []
+  }]
+}
+```
+
+### Patterns and depth
+
+A `pattern_origin` comes from the block's saved pattern-origin marker. It says where a copy originated; it does not by itself mean the copy stays synced. Origin markers are not present on every copy.
+
+For a `core/block` reference, the tree includes the referenced pattern's `id`, `title`, `status` and `sync_status`, and its blocks as children when the reference can render. An unsynced pattern can still be referenced. A missing, wrong-type, unpublished or password-protected reference is marked `renders_nothing`, as is a cycle. `core/pattern` slugs are looked up in WordPress's registered patterns; missing slugs and cycles are also marked. The ability reads registered pattern content without requesting patterns from the WordPress.org directory.
+
+Expanded children have a `source` identifying the pattern post id or registered slug and their `path` within that source. Their regular `path` locates them in the returned tree. Overrides are reported by name and attribute, including unmatched names and empty values. The report distinguishes legacy shapes and gives a front-end effect for an empty value when it can determine one; an unknown effect is explicitly marked as not determined.
+
+When `max_depth` cuts off children, the node has `children_truncated: true` and `truncation_reason: "max_depth"`; an actual leaf has no truncation marker. A separate pattern-expansion limit of 10 protects against deeply nested references and uses `truncation_reason: "pattern_depth_limit"`. This is a limit on the ability's output, not a claim that the front end renders nothing.
+
+**What is masked:** saved block attributes and schema defaults use the block-attribute masking rules described under [What is masked](#what-is-masked). Keys remain visible and secret values are masked; settings such as `meta_key` and `custom_field_key` are not hidden merely because they contain `key`.
+
 ## `indigetal/blocksy-content-blocks`
 
 Lists Blocksy Content Blocks so the AI can explain hooks, popups, headers, archive and single replacements, and similar overlays. You see the same items on Blocksy's **Content Blocks** screen.

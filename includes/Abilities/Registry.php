@@ -28,6 +28,7 @@ final class Registry {
 			Review\GetObject::class,
 			Review\BlocksyContentBlocks::class,
 			Review\MetaboxContentModel::class,
+			Review\InspectBlocks::class,
 		);
 	}
 
