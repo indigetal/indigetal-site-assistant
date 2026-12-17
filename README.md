@@ -4,7 +4,7 @@ Indigetal Site Assistant is a WordPress plugin that lets an AI assistant read ho
 
 ## Status
 
-Version 0.1.0 is an early release with three abilities: `indigetal/get-environment`, `indigetal/list-registry` and `indigetal/get-object`. The recommended client is Claude Code. Web apps such as claude.ai cannot connect to the MCP Adapter today.
+Version 0.1.0 is an early release with five abilities: `indigetal/get-environment`, `indigetal/list-registry`, `indigetal/get-object`, `indigetal/blocksy-content-blocks` and `indigetal/metabox-content-model`. The recommended client is Claude Code. Web apps such as claude.ai cannot connect to the MCP Adapter today.
 
 ## Requirements
 
@@ -12,6 +12,7 @@ Version 0.1.0 is an early release with three abilities: `indigetal/get-environme
 - PHP 8.1 or later (tested on 8.2).
 - The [MCP Adapter](https://wordpress.org/plugins/mcp-adapter/) plugin, to connect an AI client (tested with 0.7.3). Site Assistant's abilities register without it, but there is no MCP endpoint until it is active.
 - Application passwords. WordPress offers them on sites served over HTTPS or whose environment type is `local`, and other plugins can turn them off.
+- Optional, only for the matching ability: the [Blocksy](https://wordpress.org/themes/blocksy/) theme with Blocksy Companion Pro (tested 2.1.65) for `indigetal/blocksy-content-blocks`; [Meta Box](https://wordpress.org/plugins/meta-box/) (tested 5.15.7) for `indigetal/metabox-content-model`; [MB Relationships](https://wordpress.org/plugins/mb-relationships/) (tested 1.14.1) for that ability's relationship list. Without them, those abilities return an inactive error or an empty relationships list.
 
 ## Install
 

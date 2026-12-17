@@ -26,6 +26,8 @@ final class Registry {
 			Review\GetEnvironment::class,
 			Review\ListRegistry::class,
 			Review\GetObject::class,
+			Review\BlocksyContentBlocks::class,
+			Review\MetaboxContentModel::class,
 		);
 	}
 

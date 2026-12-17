@@ -324,3 +324,141 @@ Then `{"type": "option", "name": "theme_mods_my-child-theme", "keys": ["custom_l
   "missing_keys": [ "my_guessed_setting" ]
 }
 ```
+
+## `indigetal/blocksy-content-blocks`
+
+Lists Blocksy Content Blocks so the AI can explain hooks, popups, headers, archive and single replacements, and similar overlays. You see the same items on Blocksy's **Content Blocks** screen.
+
+Questions it answers: "Which Content Block replaces the docs archive?", "Where does this hook run, and is it enabled?", "Why doesn't this single-template block ever show?"
+
+**Input:**
+
+| Field | Required | Contents |
+|---|---|---|
+| `template_type` | no | Only blocks of this type. One of: `hook`, `popup`, `404`, `header`, `footer`, `archive`, `single`, `nothing_found`, `maintenance`. |
+| `id` | no | One Content Block id. |
+| `limit` | no | Most items to return, 1–500. Default 100. |
+
+A `limit` of 0 or more than 500 is rejected with an error. Asking for an `id` that exists but with a different `template_type` returns an empty list, not an error.
+
+**Output:** `total`, `truncated` and `items`, newest first. Published and unpublished blocks are included; trash and auto-drafts are not. Each item:
+
+| Field | Contents |
+|---|---|
+| `id`, `title`, `status`, `post_date` | The Content Block post. |
+| `template_type` | The type saved on the block. |
+| `conditions` | The display rules. Values are masked with the [custom-field rules](#what-is-masked). |
+| `template_subtype` | How the block replaces the template. |
+| `subtype_source` | `saved` when a subtype is stored, otherwise `default` (Blocksy's default: `canvas` for `single`, `card` for every other type). |
+| `note` | `never matches`, only when a `single` or `archive` block has no conditions. |
+| Hook fields | For `hook` blocks only: `location`, `priority`, `custom_location`, `additional_locations`, `is_hook_enabled`. Values are masked with the [custom-field rules](#what-is-masked). If a setting was never saved, Blocksy's default is used (`priority` `"10"`, `is_hook_enabled` `"yes"`, empty location strings, no extra locations). |
+
+**Never returned:** the block's content (the layout you edit in the editor).
+
+**Example** (values are placeholders):
+
+```json
+{
+  "total": 1,
+  "truncated": false,
+  "items": [
+    {
+      "id": 12,
+      "title": "Docs archive",
+      "status": "publish",
+      "post_date": "2026-01-15 10:00:00",
+      "template_type": "archive",
+      "conditions": [ { "id": 1, "type": "include", "rule": "post_type_archive_doc" } ],
+      "template_subtype": "canvas",
+      "subtype_source": "saved"
+    }
+  ]
+}
+```
+
+### Errors
+
+| Code | When |
+|---|---|
+| `indigetal_assistant_not_found` | The `id` is missing, the post is not a Content Block, or it is in trash or auto-draft. |
+| `indigetal_assistant_blocksy_inactive` | Content Blocks need the Blocksy theme and Blocksy Companion Pro, both active. Companion without Pro features also returns this. |
+
+## `indigetal/metabox-content-model`
+
+Lists the Meta Box field groups, fields and relationships registered for a post type, so the AI can tell which custom fields exist and how they are stored. You see the same definitions on Meta Box's **Custom Fields** and **Relationships** screens.
+
+Questions it answers: "What custom fields does this post type have?", "Is this field cloneable?", "Which relationship connects docs to pages, and is that value a custom field?"
+
+**Input:**
+
+| Field | Required | Contents |
+|---|---|---|
+| `post_type` | yes | The post type slug, such as `page`. |
+| `limit` | no | Most items to return in each list, 1–500. Default 100. |
+
+A `limit` of 0 or more than 500 is rejected with an error.
+
+**Output:** three lists, each with `total`, `truncated` and `items`. The same `limit` applies to each. A post type with no Meta Box setup returns empty lists (`total` 0), not an error. If MB Relationships is not active, `relationships` is empty.
+
+**Fields.** Each item:
+
+| Field | Contents |
+|---|---|
+| `id` | The meta key. |
+| `type` | The field type, such as `text` or `group`. |
+| `name` | The label shown in the editor. |
+| `clone` | `true` when the field can have several rows. |
+| `storage` | The PHP class that saves values. Ordinary fields use post custom fields. A relationship field reports MB Relationships' storage: its values live in that plugin's table, not in a custom field under this id. |
+
+Nested fields stay inside their parent group and are not listed.
+
+**Meta boxes.** Each item has `id` and `title`. Only boxes whose object type is a post and whose post types include the requested type.
+
+**Relationships.** Included when either side is a post of the requested type. Each item:
+
+| Field | Contents |
+|---|---|
+| `id` | The relationship id. |
+| `from`, `to` | The post type of that side, or `user`, `term` or `model` when the side is not a post. |
+| `field_id` | `{id}_to` on the from side and `{id}_from` on the to side. That id also appears in `fields` when that side registered a box. A reciprocal relationship registers only the from box, so `{id}_from` is listed here and not in `fields`. |
+
+**Never returned:** saved field values (the numbers or text entered on a post). Use `indigetal/get-object` to read those.
+
+**Example:** `{"post_type": "doc"}` (values are placeholders):
+
+```json
+{
+  "fields": {
+    "total": 2,
+    "truncated": false,
+    "items": [
+      { "id": "doc_subtitle", "type": "text", "name": "Subtitle", "clone": false, "storage": "RWMB_Post_Storage" },
+      { "id": "docs_to_pages_to", "type": "post", "name": "Pages", "clone": true, "storage": "MBR_Storage" }
+    ]
+  },
+  "meta_boxes": {
+    "total": 2,
+    "truncated": false,
+    "items": [
+      { "id": "doc-details", "title": "Doc details" },
+      { "id": "docs_to_pages_relationships_to", "title": "Connects To" }
+    ]
+  },
+  "relationships": {
+    "total": 1,
+    "truncated": false,
+    "items": [
+      { "id": "docs_to_pages", "from": "doc", "to": "page", "field_id": "docs_to_pages_to" }
+    ]
+  }
+}
+```
+
+`MBR_Storage` means the connections are in MB Relationships' table, not in a custom field named `docs_to_pages_to`.
+
+### Errors
+
+| Code | When |
+|---|---|
+| `indigetal_assistant_unknown_post_type` | No post type with that slug is registered. |
+| `indigetal_assistant_metabox_inactive` | Meta Box is not active. |
