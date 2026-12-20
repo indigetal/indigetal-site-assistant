@@ -29,6 +29,7 @@ final class Registry {
 			Review\BlocksyContentBlocks::class,
 			Review\MetaboxContentModel::class,
 			Review\InspectBlocks::class,
+			Review\SearchUsage::class,
 		);
 	}
 
