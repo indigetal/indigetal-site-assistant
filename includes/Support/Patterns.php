@@ -96,19 +96,19 @@ final class Patterns {
 	/**
 	 * Find pattern uses in saved content without expanding referenced patterns.
 	 *
-	 * @return list<array{path: list<int>, types: list<string>, override_keys?: array}> Synced uses add override_keys().
+	 * @return list<array{path: list<int>, types: list<string>, override_keys?: array}> Synced uses add override_keys(); marked copies add drift() fields when an origin is given.
 	 */
-	public static function find_uses( string $content, int|string $target ): array {
+	public static function find_uses( string $content, int|string $target, ?array $origin = null ): array {
 		$found = array();
-		self::walk_uses( parse_blocks( $content ), $target, array(), $found );
+		self::walk_uses( parse_blocks( $content ), $target, array(), $found, $origin );
 		return $found;
 	}
 
 	/** Confirm pattern uses in candidate rows and build saved-post hits. */
-	public static function confirm_usage( array $candidates, int|string $target ): array {
+	public static function confirm_usage( array $candidates, int|string $target, ?array $origin = null ): array {
 		$hits = array();
 		foreach ( $candidates as $row ) {
-			$uses = self::find_uses( $row->post_content, $target );
+			$uses = self::find_uses( $row->post_content, $target, $origin );
 			if ( ! $uses ) {
 				continue;
 			}
@@ -190,10 +190,10 @@ final class Patterns {
 	}
 
 	/** Confirm pattern uses in stored block widget contents (from widget_contents()), keyed by instance number. */
-	public static function widget_usage( array $contents, int|string $target ): array {
+	public static function widget_usage( array $contents, int|string $target, ?array $origin = null ): array {
 		$hits = array();
 		foreach ( $contents as $number => $content ) {
-			$uses = self::find_uses( $content, $target );
+			$uses = self::find_uses( $content, $target, $origin );
 			if ( ! $uses ) {
 				continue;
 			}
@@ -208,8 +208,112 @@ final class Patterns {
 		return $hits;
 	}
 
+	/**
+	 * Compare a marked copy with its pattern's top-level block (`block`), or pass on why it cannot be (`reason`).
+	 * Attributes as stored, without metadata, redacted on both sides; inner blocks by ordered names (`inner_blocks`).
+	 */
+	public static function drift( array $block, array $origin ): array {
+		if ( isset( $origin['reason'] ) ) {
+			return array(
+				'matches_origin' => null,
+				'reason'         => (string) $origin['reason'],
+			);
+		}
+		$copy   = self::compared_attrs( $block );
+		$source = self::compared_attrs( $origin['block'] );
+		$keys   = array();
+		foreach ( array_keys( $copy + $source ) as $key ) {
+			if ( ! array_key_exists( $key, $copy ) || ! array_key_exists( $key, $source ) || $copy[ $key ] !== $source[ $key ] ) {
+				$keys[] = (string) $key;
+			}
+		}
+		if ( self::inner_names( $block ) !== self::inner_names( $origin['block'] ) ) {
+			$keys[] = 'inner_blocks';
+		}
+		return array(
+			'matches_origin' => array() === $keys,
+			'differing_keys' => $keys,
+		);
+	}
+
+	/** Saved attributes as drift() compares them: no metadata, block-attribute redaction, nested keys sorted. */
+	private static function compared_attrs( array $block ): array {
+		$attrs = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
+		unset( $attrs['metadata'] );
+		return self::canonical( Redactor::block_attributes( $attrs ) );
+	}
+
+	/** Sort the keys of associative arrays at any depth; lists keep their order. */
+	private static function canonical( mixed $value ): mixed {
+		if ( ! is_array( $value ) ) {
+			return $value;
+		}
+		$value = array_map( self::canonical( ... ), $value );
+		if ( ! array_is_list( $value ) ) {
+			ksort( $value, SORT_STRING );
+		}
+		return $value;
+	}
+
+	/** Inner block names in order, for drift()'s count-and-names comparison. */
+	private static function inner_names( array $block ): array {
+		return array_map( static fn( mixed $inner ): mixed => is_array( $inner ) ? ( $inner['blockName'] ?? null ) : null, (array) ( $block['innerBlocks'] ?? array() ) );
+	}
+
+	/**
+	 * The pattern's one top-level block for drift(), a reason there is none, or null when the stored read fails.
+	 * An ID reads its stored wp_block row; a slug reads registered content, including blocks hooked now. N skips whitespace-only freeform.
+	 */
+	public static function origin_block( int|string $target ): ?array {
+		if ( is_int( $target ) ) {
+			$content = self::stored_pattern_content( $target );
+			if ( false === $content ) {
+				return null;
+			}
+		} else {
+			$pattern = \WP_Block_Patterns_Registry::get_instance()->get_registered( $target );
+			$content = null === $pattern ? null : (string) $pattern['content'];
+		}
+		if ( null === $content ) {
+			return array( 'reason' => 'pattern_missing' );
+		}
+		$blocks = array();
+		foreach ( parse_blocks( trim( $content ) ) as $block ) {
+			if ( null === $block['blockName'] && '' === trim( $block['innerHTML'] ) ) {
+				continue;
+			}
+			$blocks[] = $block;
+		}
+		if ( 1 !== count( $blocks ) ) {
+			return array( 'reason' => sprintf( 'pattern has %d top-level blocks', count( $blocks ) ) );
+		}
+		return array( 'block' => $blocks[0] );
+	}
+
+	/** Stored content of a wp_block outside trash and auto-draft: null when there is none, false when the query fails. */
+	private static function stored_pattern_content( int $id ): string|false|null {
+		global $wpdb;
+		$sql = $wpdb->prepare(
+			"SELECT post_content FROM {$wpdb->posts} WHERE ID = %d AND post_type = %s AND post_status NOT IN (%s, %s)",
+			$id,
+			'wp_block',
+			'trash',
+			'auto-draft'
+		);
+		$previous = $wpdb->suppress_errors( true );
+		try {
+			$count = $wpdb->query( $sql );
+		} finally {
+			$wpdb->suppress_errors( $previous );
+		}
+		if ( false === $count ) {
+			return false;
+		}
+		return $count > 0 ? (string) $wpdb->last_result[0]->post_content : null;
+	}
+
 	/** Collect classified raw blocks in depth-first order, retaining their paths. */
-	private static function walk_uses( array $blocks, int|string $target, array $parent_path, array &$found ): void {
+	private static function walk_uses( array $blocks, int|string $target, array $parent_path, array &$found, ?array $origin = null ): void {
 		foreach ( $blocks as $index => $block ) {
 			if ( ! is_array( $block ) ) {
 				continue;
@@ -224,11 +328,14 @@ final class Patterns {
 				if ( in_array( 'synced_use', $types, true ) ) {
 					$use['override_keys'] = self::override_keys( $block['attrs'] );
 				}
+				if ( null !== $origin && in_array( 'marked_copy', $types, true ) ) {
+					$use += self::drift( $block, $origin );
+				}
 				$found[] = $use;
 			}
 			$children = $block['innerBlocks'] ?? null;
 			if ( is_array( $children ) ) {
-				self::walk_uses( $children, $target, $path, $found );
+				self::walk_uses( $children, $target, $path, $found, $origin );
 			}
 		}
 	}

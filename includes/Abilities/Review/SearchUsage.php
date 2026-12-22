@@ -24,7 +24,7 @@ final class SearchUsage extends Ability {
 	}
 
 	public function description(): string {
-		return __( 'Finds where blocks, block ids, shortcodes, meta keys, options and patterns are used in saved post content. Pattern searches also check stored block widget instances (option widget_block); a widget hit does not show whether or where the widget is displayed. Pattern results list override key names for synced uses and omit unmarked copies.', 'indigetal-site-assistant' );
+		return __( 'Finds where blocks, block ids, shortcodes, meta keys, options and patterns are used in saved post content. Pattern searches also check stored block widget instances (option widget_block); a widget hit does not show whether or where the widget is displayed. Pattern results list override key names for synced uses and omit unmarked copies. Each marked copy reports matches_origin against the single top-level block of the pattern (saved attributes without metadata, inner blocks by name only) and lists differing_keys; it is null with a reason when the pattern is missing or has several top-level blocks. Secret values are masked on both sides, so a difference only in a secret value is not reported. A registered pattern is compared as registered now, so blocks hooked into it after the copy was made show as differences.', 'indigetal-site-assistant' );
 	}
 
 	public function input_schema(): array {
@@ -203,14 +203,14 @@ final class SearchUsage extends Ability {
 	}
 
 	/** Find confirmed pattern uses in post content before applying the limit. */
-	private function pattern_content( int|string $target, bool $include_revisions, int $limit ): array|\WP_Error {
+	private function pattern_content( int|string $target, ?array $origin, bool $include_revisions, int $limit ): array|\WP_Error {
 		$needles = Patterns::usage_needles( $target );
 		$candidates = $this->content_candidates( $needles, $include_revisions );
 		if ( is_wp_error( $candidates ) ) {
 			return $candidates;
 		}
 		try {
-			$hits = Patterns::confirm_usage( $candidates, $target );
+			$hits = Patterns::confirm_usage( $candidates, $target, $origin );
 		} catch ( \RuntimeException $error ) {
 			return $this->error( 'match_failed', __( 'Could not confirm content matches.', 'indigetal-site-assistant' ) );
 		}
@@ -230,7 +230,11 @@ final class SearchUsage extends Ability {
 				}
 				$target = (int) $digits;
 			}
-			$content = $this->pattern_content( $target, $include_revisions, $limit );
+			$origin = Patterns::origin_block( $target );
+			if ( null === $origin ) {
+				return $this->error( 'query_failed', __( 'Could not read the pattern.', 'indigetal-site-assistant' ) );
+			}
+			$content = $this->pattern_content( $target, $origin, $include_revisions, $limit );
 			if ( is_wp_error( $content ) ) {
 				return $content;
 			}
@@ -239,7 +243,7 @@ final class SearchUsage extends Ability {
 				return $this->error( 'query_failed', __( 'Could not read block widgets.', 'indigetal-site-assistant' ) );
 			}
 			try {
-				$widget_hits = Patterns::widget_usage( $stored['contents'], $target );
+				$widget_hits = Patterns::widget_usage( $stored['contents'], $target, $origin );
 			} catch ( \RuntimeException $error ) {
 				return $this->error( 'match_failed', __( 'Could not confirm widget matches.', 'indigetal-site-assistant' ) );
 			}
