@@ -24,7 +24,7 @@ final class SearchUsage extends Ability {
 	}
 
 	public function description(): string {
-		return __( 'Finds where blocks, block ids, shortcodes, meta keys, options and patterns are used in saved post content. Pattern results omit unmarked copies and currently exclude widgets and override keys.', 'indigetal-site-assistant' );
+		return __( 'Finds where blocks, block ids, shortcodes, meta keys, options and patterns are used in saved post content. Pattern searches also check stored block widget instances (option widget_block); a widget hit does not show whether or where the widget is displayed. Pattern results list override key names for synced uses and omit unmarked copies.', 'indigetal-site-assistant' );
 	}
 
 	public function input_schema(): array {
@@ -234,10 +234,24 @@ final class SearchUsage extends Ability {
 			if ( is_wp_error( $content ) ) {
 				return $content;
 			}
+			$stored = Patterns::widget_contents();
+			if ( null === $stored ) {
+				return $this->error( 'query_failed', __( 'Could not read block widgets.', 'indigetal-site-assistant' ) );
+			}
+			try {
+				$widget_hits = Patterns::widget_usage( $stored['contents'], $target );
+			} catch ( \RuntimeException $error ) {
+				return $this->error( 'match_failed', __( 'Could not confirm widget matches.', 'indigetal-site-assistant' ) );
+			}
 			return array(
 				'kind'    => $kind,
 				'value'   => $value,
 				'content' => $content,
+				'widgets' => array(
+					'stored'    => $stored['stored'],
+					'malformed' => $stored['malformed'],
+					'skipped'   => $stored['skipped'],
+				) + $this->list_result( $widget_hits, $limit ),
 				'note'    => __( 'Copies inserted without a patternName marker (multi-block inserts, some insert paths) cannot be found.', 'indigetal-site-assistant' ),
 			);
 		}

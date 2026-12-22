@@ -96,7 +96,7 @@ final class Patterns {
 	/**
 	 * Find pattern uses in saved content without expanding referenced patterns.
 	 *
-	 * @return list<array{path: list<int>, types: list<string>}>
+	 * @return list<array{path: list<int>, types: list<string>, override_keys?: array}> Synced uses add override_keys().
 	 */
 	public static function find_uses( string $content, int|string $target ): array {
 		$found = array();
@@ -112,12 +112,6 @@ final class Patterns {
 			if ( ! $uses ) {
 				continue;
 			}
-			$type_counts = array( 'synced_use' => 0, 'marked_copy' => 0, 'pattern_block' => 0 );
-			foreach ( $uses as $use ) {
-				foreach ( $use['types'] as $type ) {
-					++$type_counts[ $type ];
-				}
-			}
 			$hit = array(
 				'id'          => (int) $row->ID,
 				'post_type'   => $row->post_type,
@@ -125,12 +119,91 @@ final class Patterns {
 				'title'       => $row->post_title,
 				'occurrences' => (int) count( $uses ),
 				'uses'        => $uses,
-				'type_counts' => $type_counts,
+				'type_counts' => self::type_counts( $uses ),
 			);
 			if ( 'revision' === $row->post_type ) {
 				$hit['parent'] = (int) $row->post_parent;
 			}
 			$hits[] = $hit;
+		}
+		return $hits;
+	}
+
+	/** Count each usage type across confirmed uses. */
+	private static function type_counts( array $uses ): array {
+		$type_counts = array( 'synced_use' => 0, 'marked_copy' => 0, 'pattern_block' => 0 );
+		foreach ( $uses as $use ) {
+			foreach ( $use['types'] as $type ) {
+				++$type_counts[ $type ];
+			}
+		}
+		return $type_counts;
+	}
+
+	/**
+	 * Read stored block widget instances (option widget_block, not placement), bypassing option filters and caches.
+	 *
+	 * @return array{stored: bool, malformed: bool, skipped: int, contents: array<int, string>}|null Null when the query fails.
+	 */
+	public static function widget_contents(): ?array {
+		global $wpdb;
+		$sql = $wpdb->prepare(
+			"SELECT option_value FROM {$wpdb->options} WHERE BINARY option_name = BINARY %s",
+			'widget_block'
+		);
+		$previous = $wpdb->suppress_errors( true );
+		try {
+			$count = $wpdb->query( $sql );
+		} finally {
+			$wpdb->suppress_errors( $previous );
+		}
+		if ( false === $count ) {
+			return null;
+		}
+		$result = array(
+			'stored'    => $count > 0,
+			'malformed' => false,
+			'skipped'   => 0,
+			'contents'  => array(),
+		);
+		if ( ! $result['stored'] ) {
+			return $result;
+		}
+		$raw = $wpdb->last_result[0]->option_value;
+		$value = is_serialized( $raw ) ? @unserialize( trim( $raw ), array( 'allowed_classes' => false ) ) : $raw; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- maybe_unserialize() without classes.
+		if ( ! is_array( $value ) ) {
+			$result['malformed'] = true;
+			return $result;
+		}
+		foreach ( $value as $number => $instance ) {
+			if ( '_multiwidget' === $number || '__i__' === $number ) {
+				continue;
+			}
+			$content = is_array( $instance ) ? ( $instance['content'] ?? null ) : null;
+			if ( ! is_int( $number ) || ! is_string( $content ) ) {
+				++$result['skipped'];
+				continue;
+			}
+			$result['contents'][ $number ] = $content;
+		}
+		return $result;
+	}
+
+	/** Confirm pattern uses in stored block widget contents (from widget_contents()), keyed by instance number. */
+	public static function widget_usage( array $contents, int|string $target ): array {
+		$hits = array();
+		foreach ( $contents as $number => $content ) {
+			$uses = self::find_uses( $content, $target );
+			if ( ! $uses ) {
+				continue;
+			}
+			$hits[] = array(
+				'id'          => 'widget_block:' . $number,
+				'widget_id'   => 'block-' . $number,
+				'occurrences' => count( $uses ),
+				'uses'        => $uses,
+				'type_counts' => self::type_counts( $uses ),
+			);
 		}
 		return $hits;
 	}
@@ -144,10 +217,14 @@ final class Patterns {
 			$path = array_merge( $parent_path, array( (int) $index ) );
 			$types = self::classify_use( $block, $target );
 			if ( $types ) {
-				$found[] = array(
+				$use = array(
 					'path'  => $path,
 					'types' => $types,
 				);
+				if ( in_array( 'synced_use', $types, true ) ) {
+					$use['override_keys'] = self::override_keys( $block['attrs'] );
+				}
+				$found[] = $use;
 			}
 			$children = $block['innerBlocks'] ?? null;
 			if ( is_array( $children ) ) {
