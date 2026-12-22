@@ -8,6 +8,7 @@
 namespace Indigetal\SiteAssistant\Abilities\Review;
 
 use Indigetal\SiteAssistant\Abilities\Ability;
+use Indigetal\SiteAssistant\Support\Patterns;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -23,7 +24,7 @@ final class SearchUsage extends Ability {
 	}
 
 	public function description(): string {
-		return __( 'Finds where blocks, block ids, shortcodes, meta keys and options are used in saved site content.', 'indigetal-site-assistant' );
+		return __( 'Finds where blocks, block ids, shortcodes, meta keys, options and patterns are used in saved post content. Pattern results omit unmarked copies and currently exclude widgets and override keys.', 'indigetal-site-assistant' );
 	}
 
 	public function input_schema(): array {
@@ -32,13 +33,13 @@ final class SearchUsage extends Ability {
 			'properties'           => array(
 				'kind'              => array(
 					'type'        => 'string',
-					'enum'        => array( 'block_name', 'block_id', 'shortcode', 'meta_key', 'option' ),
+					'enum'        => array( 'block_name', 'block_id', 'shortcode', 'meta_key', 'option', 'pattern' ),
 					'description' => __( 'The kind of usage to find.', 'indigetal-site-assistant' ),
 				),
 				'value'             => array(
 					'type'        => 'string',
 					'minLength'   => 1,
-					'description' => __( 'The name or id to search for.', 'indigetal-site-assistant' ),
+					'description' => __( 'The name or id to search for; patterns use a numeric ID or slug.', 'indigetal-site-assistant' ),
 				),
 				'include_revisions' => array(
 					'type'        => 'boolean',
@@ -95,26 +96,31 @@ final class SearchUsage extends Ability {
 	}
 
 	/**
-	 * Find candidate posts containing a literal needle, before confirming matches.
+	 * Find candidate posts containing any literal needle, before confirming matches.
 	 *
 	 * @return array|\WP_Error Candidate row objects, or an error if the query fails.
 	 */
-	private function content_candidates( string $needle, bool $include_revisions ): array|\WP_Error {
+	private function content_candidates( string|array $needle, bool $include_revisions ): array|\WP_Error {
 		global $wpdb;
 
-		$like = '%' . $wpdb->esc_like( $needle ) . '%';
+		$needles = is_array( $needle ) ? $needle : array( $needle );
+		if ( ! $needles ) {
+			throw new \InvalidArgumentException( 'At least one content needle is required.' );
+		}
+		$likes = array();
+		foreach ( $needles as $item ) {
+			$likes[] = '%' . $wpdb->esc_like( $item ) . '%';
+		}
+		$conditions = implode( ' OR ', array_fill( 0, count( $likes ), 'post_content LIKE %s' ) );
+		$params = array_merge( $likes, array( 'trash', 'auto-draft', $include_revisions ? 1 : 0, 'revision' ) );
 		$sql = $wpdb->prepare(
 			"SELECT ID, post_type, post_status, post_title, post_parent, post_content
 			FROM {$wpdb->posts}
-			WHERE post_content LIKE %s
+			WHERE ( {$conditions} )
 			AND post_status NOT IN (%s, %s)
 			AND ( %d = 1 OR post_type <> %s )
 			ORDER BY ID ASC",
-			$like,
-			'trash',
-			'auto-draft',
-			$include_revisions ? 1 : 0,
-			'revision'
+			$params
 		);
 		$previous = $wpdb->suppress_errors( true );
 		try {
@@ -196,8 +202,45 @@ final class SearchUsage extends Ability {
 		);
 	}
 
+	/** Find confirmed pattern uses in post content before applying the limit. */
+	private function pattern_content( int|string $target, bool $include_revisions, int $limit ): array|\WP_Error {
+		$needles = Patterns::usage_needles( $target );
+		$candidates = $this->content_candidates( $needles, $include_revisions );
+		if ( is_wp_error( $candidates ) ) {
+			return $candidates;
+		}
+		try {
+			$hits = Patterns::confirm_usage( $candidates, $target );
+		} catch ( \RuntimeException $error ) {
+			return $this->error( 'match_failed', __( 'Could not confirm content matches.', 'indigetal-site-assistant' ) );
+		}
+		return $this->list_result( $hits, $limit );
+	}
+
 	/** Combine content hits with the applicable metadata or option results. */
 	private function search_usage( string $kind, string $value, bool $include_revisions, int $limit ): array|\WP_Error {
+		if ( 'pattern' === $kind ) {
+			$target = $value;
+			if ( ctype_digit( $value ) ) {
+				$digits = ltrim( $value, '0' );
+				$digits = '' === $digits ? '0' : $digits;
+				$max = (string) PHP_INT_MAX;
+				if ( strlen( $digits ) > strlen( $max ) || ( strlen( $digits ) === strlen( $max ) && strcmp( $digits, $max ) > 0 ) ) {
+					return $this->error( 'invalid_pattern_id', __( 'Pattern ID exceeds the supported range.', 'indigetal-site-assistant' ) );
+				}
+				$target = (int) $digits;
+			}
+			$content = $this->pattern_content( $target, $include_revisions, $limit );
+			if ( is_wp_error( $content ) ) {
+				return $content;
+			}
+			return array(
+				'kind'    => $kind,
+				'value'   => $value,
+				'content' => $content,
+				'note'    => __( 'Copies inserted without a patternName marker (multi-block inserts, some insert paths) cannot be found.', 'indigetal-site-assistant' ),
+			);
+		}
 		$needle = $this->content_needle( $kind, $value );
 		$candidates = $this->content_candidates( $needle, $include_revisions );
 		if ( is_wp_error( $candidates ) ) {
