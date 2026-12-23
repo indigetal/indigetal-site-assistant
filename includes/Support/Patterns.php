@@ -141,6 +141,96 @@ final class Patterns {
 	}
 
 	/**
+	 * Use counts for many patterns in one pass: post content per classification (as type_counts()) and block widget uses per block (`widget_block`, as occurrences).
+	 * Map keys follow PHP array-key rules (a numeric slug such as "123" becomes int 123), so look counts up by the item's own id or name.
+	 *
+	 * @return array{ids: array<int, array<string, int>>, slugs: array<int|string, array<string, int>>}
+	 */
+	public static function usage_counts( array $ids, array $slugs, array $posts, array $widgets ): array {
+		$zero   = array( 'synced_use' => 0, 'marked_copy' => 0, 'pattern_block' => 0, 'widget_block' => 0 );
+		$counts = array(
+			'ids'   => array_fill_keys( $ids, $zero ),
+			'slugs' => array_fill_keys( $slugs, $zero ),
+		);
+		foreach ( $posts as $content ) {
+			self::count_uses( parse_blocks( $content ), $counts, false );
+		}
+		foreach ( $widgets as $content ) {
+			self::count_uses( parse_blocks( $content ), $counts, true );
+		}
+		return $counts;
+	}
+
+	/** Add each block's uses of the requested targets at any depth; candidates come from the block, classify_use() confirms them. */
+	private static function count_uses( array $blocks, array &$counts, bool $widget ): void {
+		foreach ( $blocks as $block ) {
+			if ( ! is_array( $block ) ) {
+				continue;
+			}
+			$attrs  = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
+			$marker = is_array( $attrs['metadata'] ?? null ) ? ( $attrs['metadata']['patternName'] ?? null ) : null;
+			$ids    = is_int( $attrs['ref'] ?? null ) ? array( $attrs['ref'] ) : array();
+			if ( is_string( $marker ) && str_starts_with( $marker, 'core/block/' ) ) {
+				$ids[] = (int) substr( $marker, 11 );
+			}
+			$slugs = array_filter( array( $marker, $attrs['slug'] ?? null ), 'is_string' );
+			foreach ( array( 'ids' => array_unique( $ids ), 'slugs' => array_unique( $slugs ) ) as $map => $targets ) {
+				foreach ( $targets as $target ) {
+					$types = isset( $counts[ $map ][ $target ] ) ? self::classify_use( $block, $target ) : array();
+					if ( $widget && $types ) {
+						++$counts[ $map ][ $target ]['widget_block'];
+					}
+					foreach ( $widget ? array() : $types as $type ) {
+						++$counts[ $map ][ $target ][ $type ];
+					}
+				}
+			}
+			$children = $block['innerBlocks'] ?? null;
+			if ( is_array( $children ) ) {
+				self::count_uses( $children, $counts, $widget );
+			}
+		}
+	}
+
+	/**
+	 * Saved content for usage_counts(), read once: post content outside revisions, trash and auto-draft (keep in step with search-usage's
+	 * content_candidates()) prefiltered on the prefix of every usage_needles() form, and widget_contents() as returned. Null when a read fails.
+	 *
+	 * @return array{posts: list<string>, widgets: array{stored: bool, malformed: bool, skipped: int, contents: array<int, string>}}|null
+	 */
+	public static function usage_contents(): ?array {
+		global $wpdb;
+		$sql = $wpdb->prepare(
+			"SELECT post_content FROM {$wpdb->posts}
+			WHERE ( post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s )
+			AND post_status NOT IN (%s, %s)
+			AND post_type <> %s
+			ORDER BY ID ASC",
+			'%' . $wpdb->esc_like( '"ref":' ) . '%',
+			'%' . $wpdb->esc_like( '"patternName":"' ) . '%',
+			'%' . $wpdb->esc_like( 'wp:pattern {"slug":"' ) . '%',
+			'trash',
+			'auto-draft',
+			'revision'
+		);
+		$previous = $wpdb->suppress_errors( true );
+		try {
+			$count = $wpdb->query( $sql );
+		} finally {
+			$wpdb->suppress_errors( $previous );
+		}
+		if ( false === $count ) {
+			return null;
+		}
+		$posts   = wp_list_pluck( $wpdb->last_result, 'post_content' );
+		$widgets = self::widget_contents();
+		return null === $widgets ? null : array(
+			'posts'   => array_values( $posts ),
+			'widgets' => $widgets,
+		);
+	}
+
+	/**
 	 * Read stored block widget instances (option widget_block, not placement), bypassing option filters and caches.
 	 *
 	 * @return array{stored: bool, malformed: bool, skipped: int, contents: array<int, string>}|null Null when the query fails.

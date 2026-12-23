@@ -72,23 +72,28 @@ final class ListRegistry extends Ability {
 	}
 
 	public function description(): string {
-		return __( 'Lists what is registered on the site, one kind at a time: post types and taxonomies with their registration settings (archive, hierarchy, rewrite slug, query var, REST exposure, attached taxonomies or object types); block types (names only unless `search` matches 10 or fewer blocks: search a block name, such as `greenshift-blocks/querygrid`, to get its attribute schemas, defaults and render callback); and block variations registered in PHP (variations registered only in editor JavaScript are not visible); and registered block patterns (name, title, source, categories, inserter, block, post and template types, and file path when registered from a file; never content; a missing `inserter` means true) and user patterns (`wp_block` posts in any status except trash and auto-draft, matched on title) with sync status, overridable blocks and whether partially synced (synced with at least one overridable block); shortcodes with their callbacks; REST routes with namespace and methods; saved rewrite rules (read from the stored option, never regenerated); image sizes; roles with granted capabilities; nav menus with their theme locations; sidebars with their widget ids; and cron events (hook, next run in UTC, schedule; no arguments). Filter by name with `search`.', 'indigetal-site-assistant' );
+		return __( 'Lists what is registered on the site, one kind at a time: post types and taxonomies with their registration settings (archive, hierarchy, rewrite slug, query var, REST exposure, attached taxonomies or object types); block types (names only unless `search` matches 10 or fewer blocks: search a block name, such as `greenshift-blocks/querygrid`, to get its attribute schemas, defaults and render callback); and block variations registered in PHP (variations registered only in editor JavaScript are not visible); and registered block patterns (name, title, source, categories, inserter, block, post and template types, and file path when registered from a file; never content; a missing `inserter` means true) and user patterns (`wp_block` posts in any status except trash and auto-draft, matched on title) with sync status, overridable blocks and whether partially synced (synced with at least one overridable block); with `include_usage`, each listed pattern also gets `usage`: its uses (blocks, as `indigetal/search-usage` classifies them) as synced uses, marked copies and pattern blocks in post content without revisions, plus uses in stored block widgets (`widget_block`; not whether the widget is shown), and a pattern with no uses is flagged `unused_in_scanned_content`, because copies inserted without a patternName marker cannot be found; `usage_scope` reports block widget entries that were malformed or skipped and so not counted; shortcodes with their callbacks; REST routes with namespace and methods; saved rewrite rules (read from the stored option, never regenerated); image sizes; roles with granted capabilities; nav menus with their theme locations; sidebars with their widget ids; and cron events (hook, next run in UTC, schedule; no arguments). Filter by name with `search`.', 'indigetal-site-assistant' );
 	}
 
 	public function input_schema(): array {
 		return array(
 			'type'                 => 'object',
 			'properties'           => array(
-				'kind'   => array(
+				'kind'          => array(
 					'type'        => 'string',
 					'enum'        => array_keys( self::KINDS ),
 					'description' => __( 'Which registry to list.', 'indigetal-site-assistant' ),
 				),
-				'search' => array(
+				'search'        => array(
 					'type'        => 'string',
 					'description' => __( 'Case-insensitive text the item name must contain.', 'indigetal-site-assistant' ),
 				),
-				'limit'  => $this->limit_schema(),
+				'limit'         => $this->limit_schema(),
+				'include_usage' => array(
+					'type'        => 'boolean',
+					'default'     => false,
+					'description' => __( 'Kind patterns only: adds use counts to each listed pattern (post content without revisions, and stored block widgets). Ignored for other kinds.', 'indigetal-site-assistant' ),
+				),
 			),
 			'required'             => array( 'kind' ),
 			'additionalProperties' => false,
@@ -108,7 +113,9 @@ final class ListRegistry extends Ability {
 			return array( 'kind' => $kind ) + $this->block_types( $search, $limit );
 		}
 		if ( 'patterns' === $kind ) {
-			return array( 'kind' => $kind ) + $this->patterns( $search, $limit );
+			$result = $this->patterns( $search, $limit );
+			$result = empty( $input['include_usage'] ) ? $result : $this->with_usage( $result );
+			return is_wp_error( $result ) ? $result : array( 'kind' => $kind ) + $result;
 		}
 
 		return array( 'kind' => $kind ) + $this->list_result( $this->$method( $search ), $limit );
@@ -123,6 +130,53 @@ final class ListRegistry extends Ability {
 			'registered'    => null === $registered ? array( 'unavailable' => true ) : $this->list_result( $registered, $limit ),
 			'user_patterns' => $this->user_patterns( $search, $limit ),
 		);
+	}
+
+	/**
+	 * Adds `usage` to each listed pattern from one scan (Patterns::usage_contents(), then usage_counts()). An all-zero
+	 * pattern also gets `unused_in_scanned_content` and `usage_note`. A failed read or match is an error, never zero counts.
+	 */
+	private function with_usage( array $result ): array|WP_Error {
+		$failed = $this->error( 'query_failed', __( 'Could not read pattern usage.', 'indigetal-site-assistant' ) );
+		try {
+			$contents = Patterns::usage_contents();
+		} catch ( \Throwable $error ) {
+			return $failed;
+		}
+		if ( null === $contents ) {
+			return $failed;
+		}
+		try {
+			$counts = Patterns::usage_counts(
+				array_column( $result['user_patterns']['items'], 'id' ),
+				array_column( $result['registered']['items'] ?? array(), 'name' ),
+				$contents['posts'],
+				$contents['widgets']['contents']
+			);
+		} catch ( \RuntimeException $error ) {
+			return $this->error( 'match_failed', __( 'Could not confirm pattern uses.', 'indigetal-site-assistant' ) );
+		} catch ( \Throwable $error ) {
+			return $failed;
+		}
+		$scope = array_diff_key( $contents['widgets'], array( 'contents' => true ) );
+		$note  = __( 'Copies inserted without a patternName marker (multi-block inserts, some insert paths) cannot be found.', 'indigetal-site-assistant' );
+		if ( $scope['malformed'] || $scope['skipped'] > 0 ) {
+			$note .= ' ' . __( 'Some stored block widget entries were malformed or skipped, so uses in them are not counted.', 'indigetal-site-assistant' );
+		}
+		foreach ( array( 'user_patterns' => array( 'ids', 'id' ), 'registered' => array( 'slugs', 'name' ) ) as $list => [ $map, $key ] ) {
+			foreach ( $result[ $list ]['items'] ?? array() as $index => $item ) {
+				$usage = $counts[ $map ][ $item[ $key ] ];
+				$result[ $list ]['items'][ $index ]['usage'] = $usage;
+				if ( ! array_filter( $usage ) ) {
+					$result[ $list ]['items'][ $index ] += array(
+						'unused_in_scanned_content' => true,
+						'usage_note'                => $note,
+					);
+				}
+			}
+		}
+		$result['usage_scope'] = array( 'widgets' => $scope );
+		return $result;
 	}
 
 	/**

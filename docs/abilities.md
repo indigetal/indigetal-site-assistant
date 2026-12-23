@@ -63,6 +63,7 @@ Questions it answers: "Which post types have an archive, and at what slug?", "Wh
 | `kind` | yes | Which registry to list; one of the 13 kinds below. |
 | `search` | no | Text the item must contain, ignoring case. Each kind matches a different field (see the table). |
 | `limit` | no | Most items to return, 1–500. Default 100. |
+| `include_usage` | no | `true` adds use counts to each listed pattern (see [Pattern usage](#pattern-usage)). Default `false`. Only kind `patterns` uses it; other kinds ignore it. |
 
 A `limit` of 0 or more than 500 is rejected with an error, not cut down. So is a missing or unknown `kind`.
 
@@ -170,6 +171,41 @@ The AI is told to search a block's name to get its attributes, defaults and rend
   "overridable_blocks": [ { "name": "Button text", "block": "core/button" } ],
   "partially_synced": true,
   "categories": [ "call-to-action" ]
+}
+```
+
+### Pattern usage
+
+Ask "Which of my patterns are used, and where?" or "Which patterns look unused?" and the AI lists patterns with `include_usage` set to `true`. Each pattern in `registered` and `user_patterns` then gets `usage`:
+
+| Count | What it counts |
+|---|---|
+| `synced_use` | References to the pattern (a synced pattern placed in a page) |
+| `marked_copy` | Copies of the pattern that still carry WordPress's marker naming the pattern they came from |
+| `pattern_block` | Pattern blocks that insert the registered pattern by its name |
+| `widget_block` | Uses of any of these kinds inside block widgets (**Appearance → Widgets**) |
+
+**What is counted.** The counts are uses, that is blocks, as [`indigetal/search-usage`](#indigetalsearch-usage) classifies them, not posts. A page holding two copies of a pattern counts 2. In post content, a block is counted once for each kind it is (a block can be both a copy and a reference). In block widgets, each block that uses the pattern counts once, whatever its kind. A block widget is counted when it is stored, whether or not it is placed in a widget area.
+
+**Where it looks.** Post content of every post type in any status except trash and auto-draft, without revisions or autosaves, plus stored block widgets. Nothing else is scanned: theme files, other settings and other widget types are not read.
+
+**Unused patterns.** A pattern whose counts are all 0 also gets `unused_in_scanned_content: true` and a `usage_note`: "Copies inserted without a patternName marker (multi-block inserts, some insert paths) cannot be found." So "unused" means no use was found in what was scanned, not that the pattern is safe to delete. A copy of a multi-block pattern, or one inserted in a way that does not add the marker, looks like ordinary blocks. See [Copies that cannot be found](#copies-that-cannot-be-found).
+
+**Block widgets that could not be read.** The output's `usage_scope.widgets` reports how block widgets were read: `stored` (whether any are saved), `malformed` (the saved widget data could not be read at all) and `skipped` (the number of widget entries in an unexpected shape). When `malformed` is `true` or `skipped` is above 0, uses in those entries are not counted, and the `usage_note` on unused patterns says so: "Some stored block widget entries were malformed or skipped, so uses in them are not counted."
+
+**Compared with `indigetal/search-usage`.** For content saved by the WordPress editor, each pattern's counts equal the totals of a `search-usage` search for that pattern, without revisions: the summed `type_counts` of its post hits, and the summed `occurrences` of its widget hits. The counts can be higher only for block markup written by hand in a form the editor never saves, such as extra spaces inside a block's settings. The usage scan finds such blocks, and a `search-usage` search does not.
+
+Only the patterns returned are counted, so `search` and `limit` work as usual. Listing usage makes no requests outside the site. If the content cannot be read or checked, the whole call returns an error (`indigetal_assistant_query_failed` "Could not read pattern usage." or `indigetal_assistant_match_failed` "Could not confirm pattern uses."), never partial or zero counts.
+
+**Example** (shortened; values are placeholders):
+
+```json
+{
+  "id": 123,
+  "title": "Call to action",
+  "usage": { "synced_use": 0, "marked_copy": 0, "pattern_block": 0, "widget_block": 0 },
+  "unused_in_scanned_content": true,
+  "usage_note": "Copies inserted without a patternName marker (multi-block inserts, some insert paths) cannot be found."
 }
 ```
 
@@ -383,6 +419,89 @@ Expanded children have a `source` identifying the pattern post id or registered 
 When `max_depth` cuts off children, the node has `children_truncated: true` and `truncation_reason: "max_depth"`; an actual leaf has no truncation marker. A separate pattern-expansion limit of 10 protects against deeply nested references and uses `truncation_reason: "pattern_depth_limit"`. This is a limit on the ability's output, not a claim that the front end renders nothing.
 
 **What is masked:** saved block attributes and schema defaults use the block-attribute masking rules described under [What is masked](#what-is-masked). Keys remain visible and secret values are masked; settings such as `meta_key` and `custom_field_key` are not hidden merely because they contain `key`.
+
+## `indigetal/search-usage`
+
+Finds where something is used in the site's saved content: a block type, a GreenShift block id, a shortcode, a custom field (post meta key), a setting (option name) or a pattern.
+
+Questions it answers: "Which pages use the query grid `gsbp-…`?", "Where is the `[contact-form]` shortcode used?", "Which posts have the `template_type` field?", "Where is my Hero Section pattern used, and do the copies still match it?"
+
+**Input:**
+
+| Field | Required | Contents |
+|---|---|---|
+| `kind` | yes | `block_name`, `block_id`, `shortcode`, `meta_key`, `option` or `pattern`. |
+| `value` | yes | What to find, at least one character. For `pattern`, a pattern's numeric id (a `wp_block` post) or a registered pattern's name. |
+| `include_revisions` | no | `true` also searches revisions and autosaves. Default `false`. |
+| `limit` | no | Most hits to return, 1–500. Default 100. |
+
+**Where it looks.** Post content of every post type in any status except trash and auto-draft. Revisions and autosaves are searched only with `include_revisions`; a revision hit has `post_type` `revision` and a `parent` (the post it belongs to). Pattern searches also read stored block widgets (**Appearance → Widgets**). Theme files are not searched, and settings only as described for `option` below.
+
+**Output:** `kind`, `value`, and `content` with `total`, `truncated` and `items`. Each hit has `id`, `post_type`, `post_status`, `title` and `occurrences` (how many times the post contains the value), plus `parent` for revisions.
+
+| Kind | What counts as a use |
+|---|---|
+| `block_name` | The block's opening comment in the saved content. A `core/` name is searched without its prefix, as WordPress saves it: `core/paragraph` finds `<!-- wp:paragraph`. |
+| `block_id` | A saved block setting `"id":"VALUE"`, the way GreenShift saves its block ids. Copies of a block can share an id. |
+| `shortcode` | `[VALUE` followed by the end of the shortcode name, as WordPress recognizes it, so `[gallery` does not match `[gallery-pro`. |
+| `meta_key` | Mentions of `"VALUE"` in content, such as a block that reads the field. The output adds `meta`: for each post type, `row_count` (how many saved values use that exact key) and up to five `sample_post_ids`. The key must match exactly, including case. |
+| `option` | Mentions of `"VALUE"` in content. The output adds `option`: `exists` and `autoload` (how the option is loaded). The option's value is never returned. |
+
+The meta and option checks look at saved data only. A field that is registered but never saved, or a setting that only exists as a default in code, is not found.
+
+### Pattern searches
+
+A pattern search returns `content` (posts), `widgets` (block widgets) and a `note`. Each hit lists its `uses`: each block that uses the pattern, with its `path` (its position in the post's block tree, as in [`indigetal/inspect-blocks`](#indigetalinspect-blocks)) and `types`. `occurrences` is the number of such blocks, and `type_counts` counts each type.
+
+| Type | What it is |
+|---|---|
+| `synced_use` | A reference to the synced pattern (a `core/block` whose `ref` is the pattern's id). It lists `override_keys`: the names and attribute names of the content overridden in this place, never the values. `shape` says how the overrides are stored: `content` (current), `overrides` (an older format) or `none`. |
+| `marked_copy` | A copy of the pattern that carries WordPress's marker naming the pattern it came from. It reports whether it still matches the pattern (see below). |
+| `pattern_block` | A pattern block (`core/pattern`) that inserts the registered pattern by its name. |
+
+Other blocks that save a `ref` setting, such as navigation blocks, are not counted as pattern uses.
+
+**`widgets`:** `stored`, `malformed`, `skipped`, `total`, `truncated` and `items`. Each item has `id` (`widget_block:` and the widget number), `widget_id` (as in a sidebar's widget list, for example `block-12`), `occurrences`, `uses` and `type_counts`. A widget hit shows that the block widget is stored, not whether it is placed in a widget area or shown. To see where it is placed, ask the AI to list the `sidebars` kind with [`indigetal/list-registry`](#indigetallist-registry). `malformed` and `skipped` report widget data that could not be read, as described under [Pattern usage](#pattern-usage).
+
+#### Copies that cannot be found
+
+Every pattern search ends with this `note`: "Copies inserted without a patternName marker (multi-block inserts, some insert paths) cannot be found." WordPress adds the marker only when the pattern is a single block and it is inserted in certain ways, for example from the patterns tab of the inserter. A copy of a pattern made of several blocks, or one inserted in another way, is saved as ordinary blocks with nothing linking it to the pattern. References to a synced pattern do not depend on the marker and are found wherever the search looks.
+
+#### Do copies still match the pattern?
+
+Each `marked_copy` use reports `matches_origin`:
+
+- `true`: the copy's settings equal the pattern's.
+- `false`: they differ, and `differing_keys` lists the setting names that differ or are present on only one side. `inner_blocks` in the list means the copy's inner blocks differ in number or block type.
+- `null`, with a `reason`: `pattern_missing` when the pattern no longer exists, or "pattern has N top-level blocks" when the pattern is made of several blocks. A marked copy is always a single block, so it cannot be compared with such a pattern.
+
+The comparison uses the copy's block and the pattern's single top-level block, as saved: settings filled in from defaults are not added, the block's `metadata` (its name and marker) is ignored, and inner blocks are compared by number and block type only. A registered pattern is compared with its content as registered now, so blocks that a plugin adds to it ("hooked blocks") after the copy was made show as differences. Secret values are masked on both sides before the comparison, so a copy that differs from the pattern only in a secret value is reported as matching.
+
+A difference usually means the copy was edited after it was inserted, or the pattern was edited later; the saved data does not show which. `differing_keys` names the settings only. To see the values, ask the AI to inspect the blocks of the post at the use's `path` and of the pattern with [`indigetal/inspect-blocks`](#indigetalinspect-blocks).
+
+**Example** (shortened; values are placeholders): `{"kind": "pattern", "value": "123"}` gives, in `content.items`:
+
+```json
+{
+  "id": 456,
+  "post_type": "page",
+  "post_status": "publish",
+  "title": "Home",
+  "occurrences": 1,
+  "uses": [ { "path": [2, 0], "types": ["marked_copy"], "matches_origin": false, "differing_keys": ["show"] } ],
+  "type_counts": { "synced_use": 0, "marked_copy": 1, "pattern_block": 0 }
+}
+```
+
+### Errors
+
+| Code | When |
+|---|---|
+| `indigetal_assistant_invalid_pattern_id` | A numeric pattern id is too large to be an id (larger than PHP's largest integer). |
+| `indigetal_assistant_query_failed` | The content, a custom field, a setting, the pattern or the block widgets could not be read. |
+| `indigetal_assistant_match_failed` | The found content could not be checked. |
+
+A missing `kind` or `value`, an empty `value`, an unknown `kind` and a `limit` outside 1–500 are rejected before the search runs. A search that finds nothing is not an error: `total` is 0.
 
 ## `indigetal/blocksy-content-blocks`
 
