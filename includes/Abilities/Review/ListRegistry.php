@@ -8,6 +8,7 @@
 namespace Indigetal\SiteAssistant\Abilities\Review;
 
 use Indigetal\SiteAssistant\Abilities\Ability;
+use Indigetal\SiteAssistant\Support\CallbackResolver;
 use Indigetal\SiteAssistant\Support\PathGuard;
 use Indigetal\SiteAssistant\Support\Patterns;
 use WP_Error;
@@ -72,7 +73,7 @@ final class ListRegistry extends Ability {
 	}
 
 	public function description(): string {
-		return __( 'Lists what is registered on the site, one kind at a time: post types and taxonomies with their registration settings (archive, hierarchy, rewrite slug, query var, REST exposure, attached taxonomies or object types); block types (names only unless `search` matches 10 or fewer blocks: search a block name, such as `greenshift-blocks/querygrid`, to get its attribute schemas, defaults and render callback); and block variations registered in PHP (variations registered only in editor JavaScript are not visible); and registered block patterns (name, title, source, categories, inserter, block, post and template types, and file path when registered from a file; never content; a missing `inserter` means true) and user patterns (`wp_block` posts in any status except trash and auto-draft, matched on title) with sync status, overridable blocks and whether partially synced (synced with at least one overridable block); with `include_usage`, each listed pattern also gets `usage`: its uses (blocks, as `indigetal/search-usage` classifies them) as synced uses, marked copies and pattern blocks in post content without revisions, plus uses in stored block widgets (`widget_block`; not whether the widget is shown), and a pattern with no uses is flagged `unused_in_scanned_content`, because copies inserted without a patternName marker cannot be found; `usage_scope` reports block widget entries that were malformed or skipped and so not counted; shortcodes with their callbacks; REST routes with namespace and methods; saved rewrite rules (read from the stored option, never regenerated); image sizes; roles with granted capabilities; nav menus with their theme locations; sidebars with their widget ids; and cron events (hook, next run in UTC, schedule; no arguments). Filter by name with `search`.', 'indigetal-site-assistant' );
+		return __( 'Lists what is registered on the site, one kind at a time: post types and taxonomies with their registration settings (archive, hierarchy, rewrite slug, query var, REST exposure, attached taxonomies or object types); block types (names only unless `search` matches 10 or fewer blocks: search a block name, such as `greenshift-blocks/querygrid`, to get its attribute schemas, defaults and render callback, or null when there is none); and block variations registered in PHP (variations registered only in editor JavaScript are not visible); and registered block patterns (name, title, source, categories, inserter, block, post and template types, and file path when registered from a file; never content; a missing `inserter` means true) and user patterns (`wp_block` posts in any status except trash and auto-draft, matched on title) with sync status, overridable blocks and whether partially synced (synced with at least one overridable block); with `include_usage`, each listed pattern also gets `usage`: its uses (blocks, as `indigetal/search-usage` classifies them) as synced uses, marked copies and pattern blocks in post content without revisions, plus uses in stored block widgets (`widget_block`; not whether the widget is shown), and a pattern with no uses is flagged `unused_in_scanned_content`, because copies inserted without a patternName marker cannot be found; `usage_scope` reports block widget entries that were malformed or skipped and so not counted; shortcodes with their callbacks; each callback (block render callback or shortcode) is given as kind, name, file, start line and owner (`plugin:<slug>`, `theme:<slug>`, `mu-plugin`, `core` or `other`), and a block rendered from a block.json `render` file reports the closure WordPress core wraps around that file, not the file itself; REST routes with namespace and methods; saved rewrite rules (read from the stored option, never regenerated); image sizes; roles with granted capabilities; nav menus with their theme locations; sidebars with their widget ids; and cron events (hook, next run in UTC, schedule; no arguments). Filter by name with `search`.', 'indigetal-site-assistant' );
 	}
 
 	public function input_schema(): array {
@@ -292,7 +293,7 @@ final class ListRegistry extends Ability {
 			}
 			$items[] = $item + array(
 				'attributes'      => $block_type->get_attributes(),
-				'render_callback' => self::callable_string( $block_type->render_callback ),
+				'render_callback' => null === $block_type->render_callback ? null : CallbackResolver::resolve( $block_type->render_callback ),
 			);
 		}
 		return array( 'detail' => 'full' ) + $this->list_result( $items, $limit );
@@ -324,23 +325,6 @@ final class ListRegistry extends Ability {
 	}
 
 	/**
-	 * Names a callback as text until Step 9's CallbackResolver adds file and line.
-	 * Blocks rendered from a block.json `render` file report 'Closure'.
-	 */
-	private static function callable_string( mixed $callback ): ?string {
-		if ( null === $callback || is_string( $callback ) ) {
-			return $callback;
-		}
-		if ( $callback instanceof \Closure ) {
-			return 'Closure';
-		}
-		if ( is_array( $callback ) && isset( $callback[0], $callback[1] ) ) {
-			return ( is_object( $callback[0] ) ? get_class( $callback[0] ) : (string) $callback[0] ) . '::' . $callback[1];
-		}
-		return is_object( $callback ) ? get_class( $callback ) . '::__invoke' : gettype( $callback );
-	}
-
-	/**
 	 * Registered shortcode tags with their callbacks.
 	 */
 	private function shortcodes( string $search ): array {
@@ -350,7 +334,7 @@ final class ListRegistry extends Ability {
 			if ( $this->matches( $search, (string) $tag ) ) {
 				$items[] = array(
 					'tag'      => (string) $tag,
-					'callback' => self::callable_string( $callback ),
+					'callback' => CallbackResolver::resolve( $callback ),
 				);
 			}
 		}

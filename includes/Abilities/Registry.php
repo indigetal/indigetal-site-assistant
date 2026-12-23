@@ -30,6 +30,7 @@ final class Registry {
 			Review\MetaboxContentModel::class,
 			Review\InspectBlocks::class,
 			Review\SearchUsage::class,
+			Review\InspectHook::class,
 		);
 	}
 

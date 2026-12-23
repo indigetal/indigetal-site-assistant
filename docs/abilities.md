@@ -114,7 +114,7 @@ Each item has these fields. `block_types` and `patterns` are described in their 
 | `sidebars` | `id`, `name`, `widgets` (widget ids) |
 | `cron` | One item per scheduled event: `hook`, `next_run_utc` (`YYYY-MM-DD HH:MM:SS` in UTC), `schedule` (`single` for a one-off event), `interval` (seconds, or `null`) |
 
-Callbacks are written as text: a function name, `Class::method`, `Class::__invoke` for an invokable object, `Closure` (also for blocks rendered from a `block.json` `render` file), another short description of the callable, or `null` when there is none.
+Callbacks (`callback` for shortcodes, `render_callback` for block types) are objects with `kind`, `name`, `file`, `line` and `owner`, described in [Callback fields](#callback-fields). A block rendered from a `block.json` `render` file reports the closure WordPress core wraps around that file (in `wp-includes/blocks.php`, owner `core`), not the file itself, even when a plugin registered the block.
 
 ### Block types
 
@@ -125,7 +125,7 @@ Callbacks are written as text: a function name, `Class::method`, `Class::__invok
   - `name`;
   - `title`, only when the block has one;
   - `attributes`: each attribute's registered schema, such as its `type` and `default`. Attributes that WordPress adds to blocks, such as `className` and `style`, are included. An attribute without a `default` has no registered default;
-  - `render_callback`: the PHP code that renders the block, written as described above.
+  - `render_callback`: the PHP code that renders the block, as a callback object (see above), or `null` when the block has none.
 
 The AI is told to search a block's name to get its attributes, defaults and render callback.
 
@@ -136,7 +136,7 @@ The AI is told to search a block's name to get its attributes, defaults and rend
   "name": "core/latest-posts",
   "title": "Latest Posts",
   "attributes": { "selectedAuthor": { "type": "number" }, "postsToShow": { "type": "number", "default": 5 } },
-  "render_callback": "render_block_core_latest_posts"
+  "render_callback": { "kind": "function", "name": "render_block_core_latest_posts", "file": "wp-includes/blocks/latest-posts.php", "line": 45, "owner": "core" }
 }
 ```
 
@@ -502,6 +502,73 @@ A difference usually means the copy was edited after it was inserted, or the pat
 | `indigetal_assistant_match_failed` | The found content could not be checked. |
 
 A missing `kind` or `value`, an empty `value`, an unknown `kind` and a `limit` outside 1–500 are rejected before the search runs. A search that finds nothing is not an error: `total` is 0.
+
+## `indigetal/inspect-hook`
+
+Lists the code attached to one WordPress hook (an action or a filter), in the order WordPress runs it, with the file and line of each callback.
+
+Questions it answers: "What changes the main query before it runs?" (`pre_get_posts`), "What runs before the template loads, and could redirect?" (`template_redirect`), "Which plugin filters this value?"
+
+**Input:**
+
+| Field | Required | Contents |
+|---|---|---|
+| `hook` | yes | The hook name, such as `pre_get_posts`. At least one character. |
+| `priority` | no | A whole number. Lists only the callbacks at that priority. |
+| `limit` | no | Most callbacks to return, 1–500. Default 100. |
+
+**Output:** `hook`, `total` (callbacks found, counted after `priority`), `truncated`, and `items` in the order WordPress runs them: lowest priority first, and within one priority in the order they were added. Each item has:
+
+- `priority`;
+- `id`: the key WordPress stores the callback under. For a method of an object it starts with a number that can change from one request to the next;
+- `accepted_args`: how many arguments the callback receives;
+- the callback fields below.
+
+### Callback fields
+
+The same fields describe block render callbacks and shortcode callbacks in [`indigetal/list-registry`](#indigetallist-registry).
+
+| Field | Contents |
+|---|---|
+| `kind` | `function`; `closure` (an anonymous function); `static_method` (`Class::method` called on the class); `instance_method` (a method called on an object); `invokable` (an object called as a function); or `unknown`, for a stored value that is none of these. |
+| `name` | The function name, or `Class::method`. A closure is named `Closure`, so use its `file` and `line`. An anonymous class is named `class@anonymous`. For `unknown`, `name` is the PHP type of the stored value, such as `integer`. |
+| `file` | The file the code is in, relative to the WordPress folder. |
+| `line` | The line where the function or method starts. |
+| `owner` | `plugin:<folder>` for code in the plugins folder; `theme:<folder>` for code in the themes folder (a child theme and its parent have different folders); `mu-plugin` for must-use plugins; `core` for `wp-includes` and `wp-admin`; `other` for everything else. |
+
+Things to know when reading them:
+
+- `file` and `line` are both `null` for a function built into PHP (such as `trim`), for a function, class or method that does not exist, and for code outside the WordPress folder.
+- For an `instance_method`, `name` uses the object's own class, but `file` and `line` point to where the method is written, which can be a parent class's file.
+- `other` covers files directly in `wp-content` (drop-ins such as `object-cache.php`), files in the WordPress folder itself (such as `wp-settings.php`), themes in an extra themes folder that a plugin registers, plugins installed as a symbolic link to a folder elsewhere, and callbacks with no file.
+- `owner` is read from the file's full path, so it can be set when `file` is `null`, for example when the plugins folder is outside the WordPress folder.
+
+### What it can't see
+
+The ability lists what is attached at the moment it runs. When the AI calls it, that moment is an MCP request through the REST API: plugins and the theme are loaded, but no page is being shown and no admin screen is open.
+
+- Callbacks that are added only while a page is shown, only in wp-admin, or from inside another hook that has not run yet are missing. For example, Blocksy attaches hook Content Blocks on the `wp` action, which runs for page views but not for REST or WP-CLI requests.
+- When nothing is found, `total` is 0 and the result has a `note` saying that the list may be incomplete. An empty list does not mean the hook is unused.
+- The ability never runs a callback. It reads the list WordPress keeps.
+
+**Example** (shortened): `{"hook": "pre_get_posts", "priority": 10}` gives `total` 5, and among the items:
+
+```json
+{
+  "priority": 10,
+  "id": "4334set_orderby_menu_order",
+  "accepted_args": 1,
+  "kind": "instance_method",
+  "name": "MBCPT\\PostTypeReorder::set_orderby_menu_order",
+  "file": "wp-content/plugins/mb-custom-post-type/src/PostTypeReorder.php",
+  "line": 277,
+  "owner": "plugin:mb-custom-post-type"
+}
+```
+
+### Errors
+
+`indigetal/inspect-hook` has no errors of its own. A missing or empty `hook`, a `priority` that is not a whole number, a `limit` outside 1–500 and any other input field are rejected before it runs. An unknown hook is not an error: `total` is 0 and the result has the `note`.
 
 ## `indigetal/blocksy-content-blocks`
 
