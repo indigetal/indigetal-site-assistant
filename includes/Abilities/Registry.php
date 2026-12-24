@@ -31,6 +31,8 @@ final class Registry {
 			Review\InspectBlocks::class,
 			Review\SearchUsage::class,
 			Review\InspectHook::class,
+			Review\ReadCode::class,
+			Review\GrepCode::class,
 		);
 	}
 

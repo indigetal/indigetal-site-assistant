@@ -534,7 +534,7 @@ The same fields describe block render callbacks and shortcode callbacks in [`ind
 | `name` | The function name, or `Class::method`. A closure is named `Closure`, so use its `file` and `line`. An anonymous class is named `class@anonymous`. For `unknown`, `name` is the PHP type of the stored value, such as `integer`. |
 | `file` | The file the code is in, relative to the WordPress folder. |
 | `line` | The line where the function or method starts. |
-| `owner` | `plugin:<folder>` for code in the plugins folder; `theme:<folder>` for code in the themes folder (a child theme and its parent have different folders); `mu-plugin` for must-use plugins; `core` for `wp-includes` and `wp-admin`; `other` for everything else. |
+| `owner` | `plugin:<folder>` for code in the plugins folder; `theme:<folder>` for code in the themes folder (a child theme and its parent have different folders); `mu-plugin` for must-use plugins, whose code [`indigetal/read-code`](#indigetalread-code) refuses with the reason `outside`; `core` for `wp-includes` and `wp-admin`; `other` for everything else. |
 
 Things to know when reading them:
 
@@ -569,6 +569,176 @@ The ability lists what is attached at the moment it runs. When the AI calls it, 
 ### Errors
 
 `indigetal/inspect-hook` has no errors of its own. A missing or empty `hook`, a `priority` that is not a whole number, a `limit` outside 1–500 and any other input field are rejected before it runs. An unknown hook is not an error: `total` is 0 and the result has the `note`.
+
+## `indigetal/read-code`
+
+Returns numbered lines of one code file installed on your site, at the version the site is running. The AI uses it to read the code that another ability pointed to, such as a callback's `file` and `line` from [`indigetal/inspect-hook`](#indigetalinspect-hook).
+
+Questions it answers: "What does this `pre_get_posts` callback actually do?", "Which setting does GreenShift check before it lists a post's children?", "Which version of this plugin is installed?"
+
+**Input:**
+
+| Field | Required | Contents |
+|---|---|---|
+| `path` | yes | The file, relative to the WordPress folder, such as `wp-content/plugins/greenshiftquery/query.php`. At least one character. |
+| `start_line` | no | First line to return. A whole number of 1 or more. Default 1. |
+| `end_line` | no | Last line to return. A whole number of 1 or more. Default `start_line` + 199, so 200 lines. |
+
+Line numbers above 2,097,152 and any other input field are rejected before it runs.
+
+**Output:**
+
+- `path`: the file's real path relative to the WordPress folder, after `..` and symbolic links are followed.
+- `total_lines`: how many lines the file has.
+- `start_line`, and `end_line`: the last line actually returned. Asking past the end of the file is fine: `end_line` is then the file's last line.
+- `lines`: each with `line` (its number) and `text`. A line longer than 2,000 characters is cut to 2,000 and has `cut: true`. Bytes that are not valid UTF-8 are replaced with the character �.
+- `truncated`: `true` when one of two limits stopped the result before `end_line`. One call returns at most 400 lines, and at most 100 KB (102,400 bytes) of line text. Reaching the end of the file is not truncation. To read on, call again from the line after `end_line`.
+- `package`: the plugin or theme the file belongs to, with `type` (`plugin` or `theme`), `slug` (its folder), `name` and `version`, read from the plugin or theme header without running its code. It is `null` for `wp-includes` and `wp-admin`, and for a folder WordPress does not recognize as a plugin or theme.
+
+### What can't be read
+
+`indigetal/read-code` and [`indigetal/grep-code`](#indigetalgrep-code) open only:
+
+- files under `wp-content/plugins`, `wp-content/themes`, `wp-includes` and `wp-admin`;
+- of the types `.php`, `.js`, `.json`, `.css`, `.html`, `.txt` and `.md`;
+- up to 2 MB.
+
+Everything else is refused, including:
+
+- must-use plugins (`wp-content/mu-plugins`), so a callback that `indigetal/inspect-hook` reports with owner `mu-plugin` can't be read;
+- drop-ins and other files directly in `wp-content`, and files in the WordPress folder itself, such as `wp-settings.php`;
+- `wp-config.php`, by name, in any folder and in any mix of upper and lower case;
+- the uploads folder.
+
+The path is resolved first: `..` and symbolic links are followed, and the rules apply to where the file really is. A plugin or theme installed as a symbolic link to a folder outside the four folders is refused.
+
+**Secrets inside plugin and theme folders are not hidden.** If a plugin or theme stores a license key or another secret in a file inside its own folder, these abilities can read it. Unlike [`indigetal/get-object`](#what-is-masked), they mask nothing. Plugins shouldn't keep secrets there, because WordPress replaces a plugin's folder when it updates the plugin. If one of your plugins does, keep that in mind before you connect an AI.
+
+A refused path returns `indigetal_assistant_path_denied` with the path and one of these reasons, checked in this order:
+
+| Reason | When |
+|---|---|
+| `missing` | Nothing exists at the path. |
+| `outside` | The path is not under one of the four folders. |
+| `uploads` | The path is inside the uploads folder. You see this reason only if the uploads folder was moved inside one of the four folders; in its usual place, `wp-content/uploads`, the reason is `outside`. |
+| `directory` | The path is a folder. `indigetal/read-code` needs a file; `indigetal/grep-code` accepts folders. |
+| `wp_config` | The file is named `wp-config.php`. |
+| `type` | The file type is not one of the seven listed above. |
+| `size` | The file is larger than 2 MB. |
+| `unreadable` | PHP can't read the file. |
+
+Because `missing` is checked first, the reason tells the AI whether a path exists on the server, even outside the folders it can read. Nothing else about such a path is returned: no contents, size or type.
+
+**Example** (shortened): `{"path": "wp-content/plugins/greenshiftquery/query.php", "start_line": 1017, "end_line": 1019}` gives:
+
+```json
+{
+  "path": "wp-content/plugins/greenshiftquery/query.php",
+  "total_lines": 1768,
+  "start_line": 1017,
+  "end_line": 1019,
+  "truncated": false,
+  "lines": [
+    { "line": 1017, "text": "\t\t\t} elseif ($filter_args->data_source == 'currentchilds') {" },
+    { "line": 1018, "text": "\t\t\t\t$args = array(" },
+    { "line": 1019, "text": "\t\t\t\t\t'post_status' => 'publish'," }
+  ],
+  "package": { "type": "plugin", "slug": "greenshiftquery", "name": "Greenshift Query and Meta Addon", "version": "5.9.9.2" }
+}
+```
+
+### Errors
+
+| Code | When |
+|---|---|
+| `indigetal_assistant_path_denied` | The path is refused. The data holds `path` and `reason` (see the table above). The path is checked before the line numbers. |
+| `indigetal_assistant_invalid_range` | `end_line` is before `start_line` (the data holds both), or `start_line` is past the end of the file (the data holds `start_line` and `total_lines`). Reading an empty file from line 1 is not an error: `lines` is empty. |
+| `indigetal_assistant_read_failed` | The file passed every check but could not be read. The data holds `path`. |
+
+## `indigetal/grep-code`
+
+Searches the code installed on your site for text or a regular expression, in one file or a whole folder, and returns each matching line with its file and line number. The AI uses it to find where a hook is added, where a setting is read, or which plugin defines a function, and then reads the code around it with [`indigetal/read-code`](#indigetalread-code).
+
+Questions it answers: "Which code filters GreenShift's query grid?", "Where is this shortcode registered?", "Does any plugin call `remove_action` on this hook?"
+
+**Input:**
+
+| Field | Required | Contents |
+|---|---|---|
+| `pattern` | yes | The text to find, such as `gspb_module_args_query_id`. At least one character. |
+| `path` | yes | A file or a folder, relative to the WordPress folder, such as `wp-content/plugins/greenshiftquery`. |
+| `regex` | no | `true` to treat `pattern` as a regular expression. Default `false`. |
+| `context` | no | Lines to return before and after each match, 0–3. Default 0. |
+| `limit` | no | Most matches to return, 1–500. Default 100. |
+
+A missing or empty `pattern` or `path`, a `regex` that is not `true` or `false`, a `context` outside 0–3, a `limit` outside 1–500 and any other input field are rejected before it runs.
+
+The same files can be searched as read: see [What can't be read](#what-cant-be-read). A folder is searched with everything in it, including subfolders.
+
+**Output:**
+
+- `path`: the file or folder searched, as its real path relative to the WordPress folder.
+- `files_searched` and `files_skipped`: see [Large folders](#large-folders).
+- `file_limit_reached`: `true` when the folder held more than 20,000 files.
+- `truncated` and `matches`, in sorted path order and then by line number. Each match has:
+  - `file` and `line`, numbered the way `indigetal/read-code` numbers lines;
+  - `text`: an excerpt around the first match on the line. It holds up to 200 characters before the match, the match itself (cut at 200 characters) and up to 200 characters after it. It has `cut: true` when anything was left out. A line with several matches appears once;
+  - `before` and `after`, only when `context` is more than 0: the lines around the match, each with `line` and `text`, cut at 2,000 characters with `cut: true`. Near the start or end of a file these lists are shorter.
+
+**`limit` and `truncated`.** There is no `total`. The search stops as soon as it finds more matches than `limit`, so it can't count them all, and `truncated` is `true` when more matches exist. The returned text (excerpts and context lines together) also stops at 100 KB. When that happens, `truncated` is `true` even with fewer than `limit` matches. In both cases, narrow the search: a smaller folder, a more specific pattern or less `context`.
+
+### Literal and regular-expression search
+
+By default `pattern` is matched exactly as written, and the match is case-sensitive: `GSPB` does not find `gspb`.
+
+With `regex` `true`, `pattern` is a PCRE regular expression (the kind PHP's `preg_match` uses), written bare:
+
+- No delimiters and no flags. `/foo/i` searches for the text `/foo/i`, slashes included. For a case-insensitive search, start the pattern with `(?i)`, as in `(?i)gspb_module_args_query_id`.
+- The pattern matches bytes, not characters, so `(?i)`, `\w` and `.` work for ASCII characters only.
+- Each line is searched on its own, so a match never spans two lines.
+
+A pattern that is not a valid regular expression returns `indigetal_assistant_invalid_regex` with the reason. A pattern that fails partway through the search returns `indigetal_assistant_regex_failed` with the file and line where it failed, never an empty result. For example, a pattern can run past PHP's backtracking limit on a long line. Simplify the pattern and search again.
+
+### Large folders
+
+- **Skipped files.** Inside a folder, a file that can't be read is not searched and is counted in `files_skipped`. This covers other file types, files over 2 MB, `wp-config.php` and files PHP can't read. `files_searched` counts the files searched. Symbolic links to folders are not followed. Each one counts once in `files_skipped`.
+- **The counts cover only the files reached.** A search that stops at `limit` or at 100 KB leaves the remaining files unsearched and uncounted.
+- **The 20,000-file limit.** A search covers at most 20,000 files. In a larger folder, `file_limit_reached` is `true`. The 20,000 files searched are not the first 20,000 in alphabetical order, because which ones are included depends on the order the server lists them. Search a narrower folder, such as one plugin's folder, to cover everything.
+- **Folders that can't be opened.** A subfolder PHP can't open is passed over and counted in neither number. `files_searched` and `files_skipped` both 0 for a folder that has files can mean the folder could not be opened. This case has not been tested.
+- **Time.** In testing, a literal search of a plugins folder of about 16,000 files took about 4 seconds. A regular expression can take longer, and so can a slower server. A search through the AI runs as a web request, so a very large search can run into the server's PHP time limit. If a search is slow or reports `file_limit_reached`, search one plugin's folder.
+
+**Example** (shortened to the first match): `{"pattern": "gspb_module_args_query_id", "path": "wp-content/plugins/greenshiftquery/blockrender/querygrid", "context": 1}` gives:
+
+```json
+{
+  "path": "wp-content/plugins/greenshiftquery/blockrender/querygrid",
+  "files_searched": 2,
+  "files_skipped": 0,
+  "file_limit_reached": false,
+  "truncated": false,
+  "matches": [
+    {
+      "file": "wp-content/plugins/greenshiftquery/blockrender/querygrid/block.php",
+      "line": 366,
+      "text": "\t\t\t$args = apply_filters('gspb_module_args_query_id', $args, $block_instance['attrs']['id']);",
+      "before": [ { "line": 365, "text": "\t\t\t$args = apply_filters('gspb_module_args_query', $args);" } ],
+      "after": [ { "line": 367, "text": "\t\t\tif($enableFacetWP){" } ]
+    }
+  ]
+}
+```
+
+The full result also lists `block.php` line 525.
+
+### Errors
+
+| Code | When |
+|---|---|
+| `indigetal_assistant_path_denied` | The file or folder given in `path` is refused. The data holds `path` and `reason` ([reasons](#what-cant-be-read)). A folder is accepted. A file given directly gets every file check, so a file PHP can't read is refused with `unreadable`. The path is checked before the pattern. |
+| `indigetal_assistant_invalid_regex` | With `regex` `true`, the pattern is not a valid regular expression. The data holds `error`, the reason, such as `Compilation failed: missing closing parenthesis at offset 1`. |
+| `indigetal_assistant_regex_failed` | With `regex` `true`, the pattern failed while searching. The data holds `file`, `line` and `error`. The search stops, and matches found before the failure are not returned. |
+
+`indigetal/grep-code` never returns `indigetal_assistant_read_failed`.
 
 ## `indigetal/blocksy-content-blocks`
 
