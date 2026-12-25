@@ -33,6 +33,7 @@ final class Registry {
 			Review\InspectHook::class,
 			Review\ReadCode::class,
 			Review\GrepCode::class,
+			Review\DescribeUrl::class,
 		);
 	}
 

@@ -526,7 +526,7 @@ Questions it answers: "What changes the main query before it runs?" (`pre_get_po
 
 ### Callback fields
 
-The same fields describe block render callbacks and shortcode callbacks in [`indigetal/list-registry`](#indigetallist-registry).
+The same fields describe block render callbacks and shortcode callbacks in [`indigetal/list-registry`](#indigetallist-registry), and the callbacks in [`indigetal/describe-url`](#indigetaldescribe-url).
 
 | Field | Contents |
 |---|---|
@@ -877,3 +877,170 @@ Nested fields stay inside their parent group and are not listed.
 |---|---|
 | `indigetal_assistant_unknown_post_type` | No post type with that slug is registered. |
 | `indigetal_assistant_metabox_inactive` | Meta Box is not active. |
+
+## `indigetal/describe-url`
+
+Works out how WordPress reads one address on your site: which saved rewrite rule matches, what the page is about, which posts the main query finds, which theme file draws it, and whether a Blocksy Content Block or a GreenShift template takes that file's place. It simulates the request inside WordPress. The page is not opened or drawn.
+
+Questions it answers: "Where does the layout of this page come from?", "Why does this address give a 404?", "Which Content Block replaces the docs archive?", "What could redirect this page?"
+
+The output is data for the AI, not a report for you to read. Ask your question in plain words, and ask the AI which fields its answer rests on.
+
+**Input:**
+
+| Field | Required | Contents |
+|---|---|---|
+| `url` | yes | A path starting with `/`, such as `/docs/`, or a full URL on this site. A query string is used; a `#fragment` is ignored. |
+| `limit` | no | Most items to return in each limited list, 1–500. Default 100. |
+
+**Output:**
+
+| Field | Contents |
+|---|---|
+| `path` | The path WordPress matches, without the slashes at either end. Empty for the home page. |
+| `matched_rule`, `matched_query` | The saved rewrite rule that matches, and what it stands for. Both are `null` when no rule matches. |
+| `query_vars` | The query variables WordPress gets from the address. |
+| `applied` | `query_vars`: the callbacks attached to the `query_vars` filter, which the simulation does apply. |
+| `not_simulated` | Callbacks that were not run, by hook. See [What it can't see](#what-it-cant-see-1). |
+| `conditionals` | WordPress's template conditionals (`is_404`, `is_single`, `is_archive` and so on), each `true` or `false`, in the order WordPress checks them. Several can be `true`. |
+| `queried_object` | What the page is about: `type`, `id` and `name`, or `null`. A post type has no `id`. An author has an `id` and no `name`. |
+| `main_query` | `sql`, `status`, `post_count` and `post_ids`. See [The page and its main query](#the-page-and-its-main-query). |
+| `global_post_id` | The post WordPress starts the template with, or `null`. |
+| `template` | The [theme file](#the-template-file), with `blocksy`, `greenshift` and `blocksy_canvas_runs`. |
+| `stopped` | Only for a REST API address. The fields from `conditionals` to `template` are then missing, because WordPress would answer with REST data instead of a page. |
+| `note` | Only when the address sets the `random` query variable. WordPress may then redirect or return a 404, which is not simulated. |
+
+**Limits:** `limit` applies to each callback list, `template.candidates`, the Blocksy lists and the GreenShift lists. Each has `total`, `truncated` and `items`. `post_ids` holds at most the first 20 posts, whatever the `limit`.
+
+**Never returned:** the page's HTML, post content, and an author's name, login, email or roles. Two things to know:
+
+- If the address you ask about contains an author's name, the output repeats that address.
+- A GreenShift template can be limited to authors with certain roles. The roles are not shown, but whether such a template applies can hint at them.
+
+**Example** (shortened; values are placeholders): `{"url": "/docs/"}`
+
+```json
+{
+  "path": "docs",
+  "matched_rule": "docs/?$",
+  "matched_query": "post_type=doc",
+  "queried_object": { "type": "WP_Post_Type", "id": null, "name": "doc" },
+  "main_query": { "sql": "SELECT …", "status": "ok", "post_count": 10, "post_ids": [ 48, 47, 46 ] },
+  "template": {
+    "tag": "is_post_type_archive",
+    "file": "wp-content/themes/blocksy/archive.php",
+    "blocksy": { "block": { "id": 12, "template_type": "archive", "subtype": "canvas" } },
+    "greenshift": { "replaces_theme_template": false },
+    "blocksy_canvas_runs": true
+  }
+}
+```
+
+In plain words: `/docs/` is the archive of the `doc` post type. WordPress picks the theme's `archive.php`, and Blocksy shows Content Block 12 in place of that file's content. To see why block 12 applies, the AI reads its conditions with [`indigetal/blocksy-content-blocks`](#indigetalblocksy-content-blocks).
+
+### How the URL is read
+
+- An address without `https://`, such as `example.com/docs/`, is read as a path on your site, so it usually looks like a 404. Start with `/` or give the full URL.
+- The home page normally matches no rule, so `matched_rule` is `null`. WordPress treats `/0/` the same way. If the site has saved rewrite rules, any other path without a match gets `error` `404` in `query_vars`.
+- The saved rewrite rules are used as they are and never rebuilt.
+- Values in `query_vars` are shown as WordPress holds them, with a backslash before quotes. Bytes that are not valid text show as `�`.
+- Callbacks on the `request` filter are listed and not applied. WordPress uses one of its own there for post format archives, so those addresses may resolve differently on the real site.
+- An address with more path after `index.php`, such as `/index.php/docs/`, may also be read differently, because the server information WordPress uses for it is not simulated.
+- Files that exist on the server, such as `wp-login.php`, are not detected.
+
+### The page and its main query
+
+Everything is worked out for a logged-out visitor. A private page therefore looks the way it does to the public, not the way you see it when logged in.
+
+`main_query.status` says what happened to exactly the SQL shown:
+
+| Status | Meaning |
+|---|---|
+| `ok` | The database ran it. |
+| `failed` | The database returned an error. `post_count` is `null` and `post_ids` is empty. |
+| `unknown` | A plugin changed the SQL, or its result could not be seen. The count and ids may come from other SQL. |
+
+- `post_count` counts the posts on this page of results, not all posts that match.
+- After a failed query, `global_post_id` can still be set, because WordPress adds sticky posts with a separate query. The conditionals also stay as WordPress set them.
+- For a comment feed, `status` covers the query for posts, not WordPress's separate query for comments.
+
+### The template file
+
+| Field in `template` | Contents |
+|---|---|
+| `file` | The file WordPress finds, before plugins can replace it through `template_include`. `null` when there is none or it is outside the WordPress folder. |
+| `tag` | The conditional that gave the file. `null` for the index template. |
+| `candidates` | The file names WordPress looks for, in order. It stops at the first one that exists, so later names may not have been checked. An author's name in a file name shows as `{nicename}`. |
+| `page_template` | The template saved for a single post or page (`slug`, `in_theme`), or `null` when none is saved. When `in_theme` is `false`, a plugin may supply the file. `slug` is `null` when the saved value is not text; a real page may log a warning or fail on it. |
+| `block_templates` | `true` when the theme supports block templates. Those were not looked up, so `file` is only the PHP fallback. |
+| `non_template` | `robots`, `favicon`, `feed` or `trackback` for a request that has no template file, otherwise `null`. |
+
+### Blocksy blocks on the page
+
+`template.blocksy` needs the Blocksy theme and Blocksy Companion Pro. Without them its fields are still there, with `block` `null` and empty lists. That looks the same as "no block applies"; [`indigetal/get-environment`](#indigetalget-environment) shows whether both are active.
+
+- `block` is the Content Block for the whole page, the single post content, the 404 page or an empty listing (`id`, `template_type`, `subtype`), or `null`.
+- `cards` lists the blocks that would draw the post cards of a listing, each with its `post_ids`. Only the first 20 posts are checked, so a later post that is missing here may still use one.
+- `block` and `cards` apply only when the Blocksy theme's own template is used. A template from a child theme or a plugin may never ask for them.
+- `failed_block` is a block whose check did not finish. Later blocks were not checked: `block` is `null` and `cards` is empty, which then means "unknown", not "none". A block with more than 1,000 condition entries is usually reported this way too. On a development copy where Xdebug limits nested calls, deeply nested conditions can fail although they work on the live site.
+- `warned_blocks` lists blocks that caused PHP warnings or notices while they were checked.
+- `request_rule_blocks` lists blocks with conditions on the visitor's URL, referer or cookies. Blocksy tests those against the AI's own request, not the address you asked about, so a real visitor may get another result.
+
+**Hook blocks.** `template.blocksy.hooks` has its own `failed_block`, `warned_blocks` and `request_rule_blocks`, and `blocks`: the hook blocks eligible for this address, newest first. When its `failed_block` is set, `blocks` is empty. Each block has `id` and `locations`:
+
+| Field | Contents |
+|---|---|
+| `location` | The place chosen in Blocksy. |
+| `hooks` | The WordPress hooks the block is attached to. |
+| `priority` | The priority on those hooks. |
+| `count` | Only for places counted by content block, heading or card: the number at which the block is placed. A count of 0 never matches. |
+| `repeat` | Only for cards: `true` means after every `count` cards. With a count of 0, this causes a PHP error when cards are drawn. |
+
+- Being listed does not mean the block is displayed. The hook also has to run on that page, and for an ordinary location Blocksy then tests the block's card conditions again. An empty `locations` list means the block is attached nowhere.
+- Locations are in the order Blocksy attaches them, not the order in which they run.
+- Popup blocks are not listed. Use [`indigetal/blocksy-content-blocks`](#indigetalblocksy-content-blocks) to find them.
+
+### GreenShift Template Builder
+
+`template.greenshift` says whether a template saved in GreenShift's Template Builder, part of the Greenshift Query and Meta Addon, would replace the theme's template. It can also replace a feed or an embed.
+
+| Field | Contents |
+|---|---|
+| `active` | `false` when the addon's template check is not attached, for example because the addon is inactive. The saved entries are then not read. |
+| `option_status` | How reading the saved entries went: `read`, `warned` (a PHP warning or notice) or `failed`. `null` when `active` is `false`. |
+| `entries` | How many entries are saved. `null` when they were not read or are not a list. |
+| `replaces_theme_template` | `true` when an entry wins, `null` when the answer is unknown. |
+| `block` | The id of the post whose content GreenShift uses instead, or `null`. |
+| `stale` | Entries that match this address and come before the winner, but whose post is `missing`, `not_published` or `not_enabled` as a template (`reason`). |
+| `failed_entry` | The entry whose check failed, or `null`. A real page would probably end there. Later entries were not checked. |
+| `warned_entries` | Entries that caused PHP warnings or notices. |
+
+- An entry is named by `position` (from 1, in saved order) and `id` (its saved key, or `null` when that is not a whole number).
+- GreenShift deletes stale entries when a visitor opens the page. The simulation deletes nothing.
+- A winner replaces the page only if the request gets that far. Another callback can redirect or end the request first.
+- With a classic theme, GreenShift shows the content once, between the theme's header and footer.
+- With a block theme, GreenShift prints its own page, without the theme's header and footer, and prints the content once for each post in the main query. A listing repeats it. When the main query has no posts, none of the content is printed. A 404 page often has no posts, but not always: a page number past the end of an existing post is a 404 that still has its post.
+
+`template.blocksy_canvas_runs` combines the two. It is `true` when Blocksy shows a block in place of the theme template's content, `false` when GreenShift replaces the template or no such block applies, and `null` when that is unknown. `true` assumes that the file in `template.file` loads Blocksy's own template part, as `single.php` and `archive.php` in the Blocksy theme do.
+
+### What it can't see
+
+Plugins can change a request at many points. The simulation leaves out the callbacks on the hooks that decide the request, the main query, the template and Blocksy's conditions, and lists them under `not_simulated` instead. A listed callback is not a problem: it means "this code could change the answer, and it was not run". Each one has a `priority` and the [callback fields](#callback-fields), so the AI can read its code with [`indigetal/read-code`](#indigetalread-code).
+
+- `do_parse_request`, `request` and `parse_request` are always listed, even when empty. Other hooks are listed only when they have callbacks.
+- `template_redirect` callbacks are in the order they run, before the template is chosen. Any of them may redirect or end the request, so the real page can differ from everything reported under `template`.
+- A sitemap address may look like an ordinary page, with `is_home` `true`, when a plugin serves the sitemap from a callback that was not run. It can also still become a 404 on `template_redirect`.
+- Callbacks on ordinary reads of terms, custom fields and options do run, and are not listed. Site Assistant itself writes nothing to your database, but it cannot stop another plugin's callback there from doing so.
+- Callbacks that are added only while a real page is shown may be missing from the lists, as with [`indigetal/inspect-hook`](#what-it-cant-see).
+- If a Blocksy block that comes after the winning one has a broken type or title, the real page can fail. That is not reported.
+- Blocksy also looks up one card before it starts a listing. That is not reported either; it affects only layout attributes, not which blocks are shown.
+
+### Errors
+
+| Code | When |
+|---|---|
+| `indigetal_assistant_foreign_url` | The URL is on another host, or cannot be read as a URL. |
+| `indigetal_assistant_rewrite_rules_empty` | The site uses pretty permalinks but has no saved rewrite rules. WordPress rebuilds them on the next visit, so open any page of the site and ask again. |
+| `indigetal_assistant_invalid_query_var` | The query string gives a list that can't be simulated: for a variable that takes one value (such as `?page[]=2`), a list inside a list, or a list whose keys are not valid text. |
+
+A missing or empty `url`, a `limit` outside 1–500 and any other input field are rejected before it runs.
