@@ -1,6 +1,7 @@
 # Ignore macOS system files
 .DS_Store
 
+tools/
 memory-bank/
 references/
 .claude/

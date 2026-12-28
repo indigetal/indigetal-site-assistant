@@ -23,21 +23,24 @@ final class RequestSimulator {
 	);
 
 	/** Hooks WP_Query fires even with `suppress_filters`. */
-	private const DETACHED_HOOKS = array(
+	public const DETACHED_HOOKS = array(
 		'parse_query', 'parse_tax_query', 'pre_get_posts', 'posts_pre_query', 'set_404', 'posts_selection',
 		'wp_allow_query_attachment_by_filename', 'post_search_columns', 'wp_query_search_exclusion_prefix',
 		'wp_search_stopwords', 'split_the_query', 'posts_request_ids', 'found_posts_query', 'found_posts', 'the_preview',
 		'comment_feed_join', 'comment_feed_where', 'comment_feed_groupby', 'comment_feed_orderby', 'comment_feed_limits',
 	);
 
-	/** Hooks a real request applies and with_request() does not: `suppress_filters` skips all but the first two. */
-	private const SKIPPED_HOOKS = array(
-		'query_string', 'pre_handle_404', 'posts_search', 'posts_search_orderby', 'posts_where', 'posts_join', 'posts_where_paged',
+	/** Hooks WP_Query skips with `suppress_filters`. */
+	public const SUPPRESSED_HOOKS = array(
+		'posts_search', 'posts_search_orderby', 'posts_where', 'posts_join', 'posts_where_paged',
 		'posts_groupby', 'posts_join_paged', 'posts_orderby', 'posts_distinct', 'post_limits', 'posts_fields',
 		'posts_clauses', 'posts_where_request', 'posts_groupby_request', 'posts_join_request', 'posts_orderby_request',
 		'posts_distinct_request', 'posts_fields_request', 'post_limits_request', 'posts_clauses_request',
 		'posts_request', 'posts_results', 'the_posts',
 	);
+
+	/** Hooks a real request applies and with_request() does not. */
+	private const SKIPPED_HOOKS = array( 'query_string', 'pre_handle_404', ...self::SUPPRESSED_HOOKS );
 
 	/**
 	 * The path WordPress would match against its rewrite rules, and the query-string values.
@@ -187,8 +190,9 @@ final class RequestSimulator {
 	 *
 	 * `query_vars_callbacks` lists what was attached when the `query_vars` filter was applied. It
 	 * is taken first, because a callback can remove itself or another one while the filter runs.
+	 * `query` is what the page would find in $_GET, slashed.
 	 *
-	 * @return array{path: string, matched_rule: ?string, matched_query: ?string, query_vars: array, rest: bool, query_vars_callbacks: list<array>}|WP_Error
+	 * @return array{path: string, matched_rule: ?string, matched_query: ?string, query_vars: array, rest: bool, query_vars_callbacks: list<array>, query: array}|WP_Error
 	 */
 	public static function parse_request( string $url ): array|WP_Error {
 		$parsed = self::parse_url( $url );
@@ -204,6 +208,9 @@ final class RequestSimulator {
 		if ( is_wp_error( $vars ) ) {
 			return $vars;
 		}
+		if ( get_option( 'rewrite_rules' ) && ! $match['not_found'] ) {
+			unset( $parsed['query']['error'] ); // As core does for the home page and when a rule matches.
+		}
 		return array(
 			'path'                 => $parsed['path'],
 			'matched_rule'         => $match['matched_rule'],
@@ -211,6 +218,7 @@ final class RequestSimulator {
 			'query_vars'           => $vars['query_vars'],
 			'rest'                 => $vars['rest'],
 			'query_vars_callbacks' => $callbacks,
+			'query'                => $parsed['query'],
 		);
 	}
 
@@ -273,6 +281,24 @@ final class RequestSimulator {
 					unset( $GLOBALS[ $name ] );
 				}
 			}
+		}
+	}
+
+	/**
+	 * Runs $callback with $get as $_GET and without cookies, and returns its result.
+	 *
+	 * Puts both back afterwards, also after an exception.
+	 *
+	 * @param array $get Already slashed, like `query` from parse_url().
+	 */
+	public static function with_input( array $get, callable $callback ): mixed {
+		$saved = array( $_GET, $_COOKIE );
+		try {
+			$_GET    = $get;
+			$_COOKIE = array();
+			return $callback();
+		} finally {
+			list( $_GET, $_COOKIE ) = $saved;
 		}
 	}
 

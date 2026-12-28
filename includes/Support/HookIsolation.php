@@ -80,4 +80,53 @@ final class HookIsolation {
 		}
 		$this->saved = array();
 	}
+
+	/**
+	 * Runs $callback on copies of all hooks and returns its result, so an exception cannot leave
+	 * a hook half-run.
+	 *
+	 * Callbacks added or removed meanwhile stay added or removed, also after an exception: other
+	 * code, such as WP_Metadata_Lazyloader, remembers what it registered. A hook that is already
+	 * running takes them over when $callback ends.
+	 */
+	public static function contain( callable $callback ): mixed {
+		$originals = $GLOBALS['wp_filter'];
+		$running   = $GLOBALS['wp_current_filter'];
+		$copies    = array_map( static fn( object $hook ): object => clone $hook, $originals );
+
+		$GLOBALS['wp_filter'] = $copies;
+		try {
+			return $callback();
+		} finally {
+			$after = $GLOBALS['wp_filter'];
+
+			$GLOBALS['wp_filter']         = $originals;
+			$GLOBALS['wp_current_filter'] = $running;
+			foreach ( array_keys( $copies + $after ) as $name ) {
+				if ( isset( $copies[ $name ] ) && $copies[ $name ] !== ( $after[ $name ] ?? null ) ) {
+					remove_all_filters( $name ); // Core drops an emptied hook and starts a new one.
+				}
+				self::carry_over( $name, $after[ $name ]->callbacks ?? array() );
+			}
+		}
+	}
+
+	/** Gives a hook exactly these callbacks, in this order. */
+	private static function carry_over( string $name, array $callbacks ): void {
+		$current = $GLOBALS['wp_filter'][ $name ]->callbacks ?? array();
+		foreach ( $callbacks as $priority => $list ) {
+			if ( ! isset( $current[ $priority ] ) ) {
+				foreach ( $list as $item ) {
+					add_filter( $name, $item['function'], $priority, $item['accepted_args'] );
+				}
+			} elseif ( $current[ $priority ] !== $list ) {
+				$GLOBALS['wp_filter'][ $name ]->callbacks[ $priority ] = $list;
+			}
+		}
+		foreach ( array_diff_key( $current, $callbacks ) as $priority => $list ) {
+			foreach ( $list as $item ) {
+				remove_filter( $name, $item['function'], $priority );
+			}
+		}
+	}
 }

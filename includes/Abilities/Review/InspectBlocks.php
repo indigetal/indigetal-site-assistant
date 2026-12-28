@@ -9,6 +9,7 @@ namespace Indigetal\SiteAssistant\Abilities\Review;
 
 use Indigetal\SiteAssistant\Abilities\Ability;
 use Indigetal\SiteAssistant\Support\BlockParser;
+use Indigetal\SiteAssistant\Support\GreenShift\GridPreparation;
 use Indigetal\SiteAssistant\Support\Redactor;
 use WP_Error;
 use WP_Post;
@@ -27,7 +28,7 @@ final class InspectBlocks extends Ability {
 	}
 
 	public function description(): string {
-		return __( 'Reads a post\'s saved block tree with secret block attributes masked. block_id returns all matches, depth-first. max_depth limits children relative to each returned root; children_truncated marks omitted children with reason max_depth or pattern_depth_limit. A missing post or block returns not_found.', 'indigetal-site-assistant' );
+		return __( 'Reads a post\'s saved block tree with secret block attributes masked. greenshift_render_default marks a setting that is not saved and gets its value from GreenShift\'s code; defaults_unverified means that GreenShift Query\'s version differs from the one those values were copied from. renders_as is what WordPress uses instead of a saved value that the block\'s schema rejects, before block bindings and other changes made while the page is built. block_id returns all matches, depth-first. max_depth limits children relative to each returned root; children_truncated marks omitted children with reason max_depth or pattern_depth_limit. A missing post or block returns not_found.', 'indigetal-site-assistant' );
 	}
 
 	public function input_schema(): array {
@@ -101,7 +102,7 @@ final class InspectBlocks extends Ability {
 		return $nodes;
 	}
 
-	/** Add saved and registered-default labels to a parsed tree. */
+	/** Add saved, registered-default and GreenShift render-default labels to a parsed tree. */
 	private function label_nodes( array $nodes ): array {
 		$registry = \WP_Block_Type_Registry::get_instance();
 		foreach ( $nodes as &$node ) {
@@ -122,13 +123,26 @@ final class InspectBlocks extends Ability {
 					}
 					$defaults = Redactor::block_attributes( $defaults );
 					$labels   = array();
-					foreach ( array_unique( array_merge( array_keys( $schema ), array_keys( $attrs ) ) ) as $key ) {
-						if ( array_key_exists( $key, $attrs ) ) {
-							$labels[ $key ] = array( 'source' => 'saved', 'value' => $attrs[ $key ] );
-						} elseif ( isset( $schema[ $key ]['default'] ) ) {
-							$labels[ $key ] = array( 'source' => 'schema_default', 'value' => $defaults[ $key ] );
-						} else {
-							$labels[ $key ] = array( 'source' => 'unset' );
+					$render   = array();
+					if ( $type && in_array( $name, array( 'greenshift-blocks/querygrid', GridPreparation::LISTING ), true ) ) {
+						$prepared = GridPreparation::build_args( array( 'blockName' => $name, 'attrs' => array() ) );
+						$prepared = is_wp_error( $prepared ) ? array( 'render_defaults_error' => $prepared->get_error_message() ) : $prepared;
+						// Null is GreenShift's own value for some unsaved settings: its default does not apply to those.
+						$render = array_filter( $prepared['build_args'] ?? array(), static fn( mixed $value ): bool => null !== $value );
+						$node  += array_diff_key( $prepared, array( 'build_args' => true ) );
+					}
+					$unsaved = static fn( int|string $key ): array => match ( true ) {
+						isset( $schema[ $key ]['default'] ) => array( 'source' => 'schema_default', 'value' => $defaults[ $key ] ),
+						isset( $render[ $key ] ) => array( 'source' => 'greenshift_render_default', 'value' => $render[ $key ] ),
+						default => array( 'source' => 'unset' ),
+					};
+					foreach ( array_unique( array_merge( array_keys( $schema ), array_keys( $attrs ), array_keys( $render ) ) ) as $key ) {
+						$saved          = array_key_exists( $key, $attrs );
+						$labels[ $key ] = $saved ? array( 'source' => 'saved', 'value' => $attrs[ $key ] ) : $unsaved( $key );
+						// The same test as core's prepare_attributes_for_render(). A masked value is not the saved one, so it cannot be tested.
+						if ( $saved && isset( $schema[ $key ] ) && $type->is_dynamic() && ! str_contains( (string) wp_json_encode( $attrs[ $key ] ), Redactor::MASK )
+							&& is_wp_error( rest_validate_value_from_schema( $attrs[ $key ], $schema[ $key ], $key ) ) ) {
+							$labels[ $key ]['renders_as'] = $unsaved( $key );
 						}
 					}
 					$node['attrs'] = $labels;

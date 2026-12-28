@@ -385,9 +385,21 @@ For registered block types, `attrs` includes every registered attribute and ever
 
 - `saved`: the value is present in the saved block. The editor may have saved it automatically; it does not necessarily mean someone changed it deliberately.
 - `schema_default`: the key was not saved and the block's server-side registered schema supplies the value.
-- `unset`: the key was not saved and the schema supplies no non-null default. The editor may still show its own default.
+- `greenshift_render_default`: only for GreenShift's query grid and advanced listing. The key was not saved and the schema has no default, but GreenShift's code supplies this value when it builds the block. For example, a grid without a saved `data_source` uses `cat`.
+- `unset`: the key was not saved, and neither the schema nor, for those two blocks, GreenShift's code supplies a value. The editor may still show its own default.
 
-A saved value can fail WordPress's schema validation when the block renders, in which case WordPress can use its default instead. The `saved` label describes storage, not a guarantee of rendered behavior. Editor defaults and render-time defaults can also differ from the registered schema.
+The `saved` label describes what is stored, not what the page uses. WordPress can reject a saved value when it builds the page, for example a number where the block expects text. Such a setting also has `renders_as`: the label it would have if it had not been saved. So `"source": "saved", "value": 1` with `renders_as` `"0"` means that 1 is stored, but the block falls back to `"0"`.
+
+- `renders_as` appears only for blocks that are built when the page is shown. Block bindings and other code can still change the value afterwards.
+- A masked value is not checked, so a rejected one has no `renders_as`.
+- Editor defaults can also differ from the registered schema.
+
+Two more keys can appear on a query grid or advanced listing:
+
+- `defaults_unverified` is `true` when your version of the Greenshift Query and Meta Addon is not the one Site Assistant's copy of the defaults comes from. `defaults_copied_from` and `defaults_installed` give both versions.
+- `render_defaults_error` says why GreenShift's defaults could not be worked out. No setting then has the label `greenshift_render_default`.
+
+To see all settings of such a block with the defaults filled in, and the query they lead to, the AI uses [`indigetal/greenshift-query`](#indigetalgreenshift-query).
 
 **Example** (shortened, with placeholder ids):
 
@@ -401,6 +413,7 @@ A saved value can fail WordPress's schema validation when the block renders, in 
       "id": { "source": "saved", "value": "gsbp-example" },
       "show": { "source": "saved", "value": 20 },
       "offset": { "source": "schema_default", "value": "" },
+      "cat_name": { "source": "greenshift_render_default", "value": "" },
       "align": { "source": "unset" }
     },
     "inner_blocks": []
@@ -1044,3 +1057,134 @@ Plugins can change a request at many points. The simulation leaves out the callb
 | `indigetal_assistant_invalid_query_var` | The query string gives a list that can't be simulated: for a variable that takes one value (such as `?page[]=2`), a list inside a list, or a list whose keys are not valid text. |
 
 A missing or empty `url`, a `limit` outside 1–500 and any other input field are rejected before it runs.
+
+## `indigetal/greenshift-query`
+
+Explains which posts a GreenShift query block lists on a given page, and why. It reads the block's saved settings, fills in GreenShift's defaults, and lets GreenShift's own query code turn them into a query for that page. The page is not opened or drawn. When you ask for it, the query is also run and its posts are listed.
+
+It works with the Query Loop Builder, called the query grid here (`greenshift-blocks/querygrid`) and the Advanced Query Listing Builder, called the advanced listing (`greenshift-blocks/advanced-listing`). Both belong to the Greenshift Query and Meta Addon, which must be active.
+
+Questions it answers: "Why does this grid list every doc instead of only the top level?", "Why is this list empty when I'm logged out?", "Which posts does this grid show on this page?"
+
+Name the page and the grid in your question, for example: "On `/docs/`, why does the grid in the Docs Archive template show child docs?" The AI needs the block's id and the post, template or pattern that holds the block. It can find both with [`indigetal/describe-url`](#indigetaldescribe-url) and [`indigetal/inspect-blocks`](#indigetalinspect-blocks).
+
+**Input:**
+
+| Field | Required | Contents |
+|---|---|---|
+| `post_id` | yes | The post, template or pattern that holds the block. |
+| `block_id` | yes | The GreenShift block id, such as `gsbp-example`. Blocks inside synced patterns are found too. |
+| `occurrence` | no | Which block to use when several share the id, counted from 1 in the order `indigetal/inspect-blocks` lists them. Default 1. |
+| `url` | for some posts | The page the block is shown on: a path starting with `/`, or a full URL on this site. Defaults to the post's own address. Required for Content Blocks, patterns and other posts without a page of their own. |
+| `run_query` | no | `true` also runs the query and returns its posts. Default `false`. |
+| `limit` | no | Most posts to return in `query_run`, 1–500. Default 20. |
+
+**Output:**
+
+| Field | Contents |
+|---|---|
+| `context` | The page used: `url`, `main_query_status`, `is_404`, `is_singular`, and `current_post_id`, the post GreenShift treats as the current one, or `null`. |
+| `branch`, `note` | The way GreenShift picks the posts, and what that means on a single page, on an archive and in the editor preview. `branch` is normally the block's data source. It is `else` for the category and tag source, for an unknown source, and for a list of ids that is empty. |
+| `build_args` | The block's settings with GreenShift's defaults filled in. Settings that look secret are masked. |
+| `final_args` | The query GreenShift makes of those settings on this page, or `null` when it was not built. |
+| `refusal` | Why the query was not built, or `null`. See [When no query is built](#when-no-query-is-built). |
+| `constructor_args` | What the query grid adds afterwards: always `gs_query`, and settings for FacetWP or WP Grid Builder if the block uses them. Empty for the advanced listing, which adds nothing. |
+| `not_applied` | Callbacks that could change the query and were not run, by hook. The two hooks that only the query grid uses are left out for the advanced listing. |
+| `flags` | Things to keep in mind about this result, each with `code`, `setting` and `message`. |
+| `query_run` | Only with `run_query`. See [The posts a query finds](#the-posts-a-query-finds). |
+| `defaults_unverified` | Only when your version of the addon is not 5.9.9.2, the one Site Assistant's copy of the defaults comes from. `defaults_copied_from` and `defaults_installed` give both versions. The defaults may then be out of date. |
+
+**Example** (shortened; values are placeholders): `{"post_id": 12, "block_id": "gsbp-example", "url": "/docs/"}`
+
+```json
+{
+  "context": { "url": "/docs/", "main_query_status": "ok", "is_404": false, "is_singular": false, "current_post_id": 48 },
+  "branch": "auto_no_children",
+  "note": "Follows the page. A post-type archive lists that post type at every level, child posts included. …",
+  "build_args": { "data_source": "auto_no_children", "post_type": "doc", "show": 200, "order": "asc" },
+  "final_args": {
+    "posts_per_page": 200, "order": "asc", "post_type": ["doc"], "post_status": "publish",
+    "tax_query": { "relation": "AND", "0": { "taxonomy": "doc-category", "field": "id", "terms": [ 5, 6 ] } }
+  },
+  "refusal": null,
+  "constructor_args": { "gs_query": true },
+  "flags": []
+}
+```
+
+In plain words: on `/docs/` this grid lists published docs from two categories, up to 200, child docs included. Despite its name, `auto_no_children` does not hide child posts.
+
+### The page matters
+
+- The same block can list different posts on different pages. If an answer looks wrong, check that the AI used the right `url`.
+- Everything is worked out for a logged-out visitor without cookies. A grid of the logged-in user's own posts is therefore empty here, and that is not a fault.
+- The GreenShift editor preview does not know the page. It can list other posts than the real page does; `note` says how for each data source.
+- On an archive, "the current post" is the first post of that archive's main query.
+
+### The posts a query finds
+
+`query_run` has `status`, `reason`, `message`, `limit`, `truncated`, `posts` and `callbacks_not_run`. Each post has `id`, `title`, `status` and `post_type`. Drafts and private posts are included if the query asks for them.
+
+| Status | Meaning |
+|---|---|
+| `ran` | The query ran, and `posts` is what it found. An empty list means that this query finds nothing. |
+| `not_run` | There was no query, or it was one Site Assistant does not run: a Meta Box relationship, or a comment feed. |
+| `failed` | The query, or a database lookup around it, failed. |
+| `unknown` | Nothing proves that the query ran, some of its posts could not be loaded, or other code stopped with an error. |
+
+- With any status other than `ran`, `posts` is `null`. That means "unknown", not "none", and `message` explains it.
+- `truncated` is `true` when there are more posts on this page of the query than `limit`. It says nothing about further pages.
+- For a Meta Box relationship, `final_args` shows which relationship is configured, but not which posts are related.
+- The real page can still show other posts, because the callbacks in `not_applied` and `callbacks_not_run` were not run. Sticky posts are not moved to the top or added either; a flag says so when that can matter.
+
+### When no query is built
+
+Sometimes GreenShift's code would write to your site, read private data, or need something that exists only while a page is shown. Site Assistant then does not build the query. The answer still has the settings, `branch` and `note`, and `refusal` gives a `code`, a `reason`, the `setting` it comes from (`null` when that is not known) and a `message`. A refusal does not mean that the block is broken; it means that its posts are unknown here.
+
+| Reason | When |
+|---|---|
+| `writes_wishlist` | A wishlist on a single post or page. GreenShift can save a cleaned-up list. |
+| `writes_cache` | Products on sale or related products. WooCommerce can store that list. |
+| `needs_woocommerce` | The result depends on what WooCommerce sets up only while it shows a product or shop page. |
+| `sensitive_field`, `sensitive_property` | The value looks secret, or cannot be checked. |
+| `all_metadata` | A field name is missing, so GreenShift would read every custom field. Check that setting in the block. |
+| `user_data` | GreenShift would read data about an author. |
+| `renders_content` | GreenShift would run a post's whole content, with every block in it. |
+| `unsupported_placeholder` | A placeholder that Site Assistant cannot fill in, or a page that other code changed in the meantime. |
+| `masked_setting` | A filter contains `[redacted]`, so the saved value is not known. |
+| `query_failed` | GreenShift, or a check around it, stopped with an error. If GreenShift caused it, the block can fail on the real page too. |
+
+### Flags
+
+| Code | Meaning |
+|---|---|
+| `depends_on_visitor` | Another visitor, for example a logged-in one, can get other posts. |
+| `depends_on_query_string` | A URL parameter can change the query. Give the AI an address that has the parameter. |
+| `placeholder_left_as_text` | A placeholder was not filled in, and a plugin might fill it in on the real page. |
+| `random_sample` | The query has a random value. The real page can use another one. |
+| `term_meta_by_object_id` | A `{{TERM_META:…}}` placeholder without a taxonomy reads the term that happens to have the same number as the page's post. |
+| `object_name_is_field` | `{{CURRENT_OBJECT_NAME}}` gives a custom field called `name` here, not the post's title. |
+| `searches_current_title` | The block searches for the current post's title. Titles with accents or apostrophes may not be found. |
+| `core_version_unchecked` | Site Assistant's way of filling in placeholders was compared with GreenShift 13.2.5 and 13.3.0, not with your version, so values that come from placeholders may differ. |
+| `sticky_posts_not_applied` | Sticky posts can change which posts the page shows, or their order. |
+| `report_failed` | One part of the output is `null` because other code stopped with an error. That part is unknown, not empty. |
+
+### What it can't see
+
+- Callbacks on the hooks in `not_applied` are listed and not run. A listed callback is not a problem: it means "this code could change the query". The AI can read it with [`indigetal/read-code`](#indigetalread-code). Callbacks that are added only while a real page is shown may be missing.
+- Callbacks on ordinary reads of terms, custom fields and options do run. Site Assistant itself writes nothing to your database, but it cannot stop another plugin's callback there from doing so.
+- It explains the query, not the display. A card template, a filter panel, or a condition that hides the block is not taken into account.
+- It does not check that the block is shown at `url`. Use [`indigetal/describe-url`](#indigetaldescribe-url) to see which Content Block applies there.
+
+### Errors
+
+| Code | When |
+|---|---|
+| `indigetal_assistant_not_found` | No post has that id, or no block with that id and occurrence is in it or its synced patterns. |
+| `indigetal_assistant_unsupported_block` | The block is of another type. The message names it. |
+| `indigetal_assistant_url_required` | The post has no page of its own, and no `url` was given. |
+| `indigetal_assistant_rest_url` | The URL is a REST address, which shows no page. |
+| `indigetal_assistant_greenshift_internal_changed` | The Greenshift Query and Meta Addon is inactive, or has changed in a way Site Assistant does not know. |
+| `indigetal_assistant_greenshift_prepare_failed` | GreenShift's code could not process the block's saved values. |
+
+The [URL errors of `indigetal/describe-url`](#errors-7) can occur as well. A missing `post_id` or `block_id`, a `limit` outside 1–500 and any other input field are rejected before it runs.
