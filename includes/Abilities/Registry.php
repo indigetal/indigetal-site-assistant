@@ -35,6 +35,7 @@ final class Registry {
 			Review\GrepCode::class,
 			Review\DescribeUrl::class,
 			Review\GreenShiftQuery::class,
+			Review\GreenShiftBindings::class,
 		);
 	}
 

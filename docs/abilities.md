@@ -377,7 +377,9 @@ The ability reads the saved block tree of a post, Content Block, or pattern. It 
 
 **Output:** `post_id` and `tree`, a list of blocks. When `block_id` is given, the list contains each matching node, with its original path. A missing post or a block id not found in it returns `indigetal_assistant_not_found`.
 
-Each node has `path` (a chain of zero-based positions), `blockName`, `attrs` and `inner_blocks`. Freeform content is kept as a node with a null `blockName`. A block whose saved attribute JSON could not be parsed has `attrs: null`. Unknown block types are marked `unregistered`.
+Each node has `path` (a chain of zero-based positions), `blockName`, `attrs` and `inner_blocks`. Freeform content is kept as a node with a null `blockName`. A block whose saved attribute JSON could not be parsed has `attrs: null`. Unknown block types are marked `unregistered`. A GreenShift block can also have `greenshift_bindings`, see [What GreenShift blocks read](#what-greenshift-blocks-read).
+
+A saved number that is too large to return is replaced by a text such as `[number out of range: INF]`.
 
 ### Saved settings and defaults
 
@@ -399,7 +401,7 @@ Two more keys can appear on a query grid or advanced listing:
 - `defaults_unverified` is `true` when your version of the Greenshift Query and Meta Addon is not the one Site Assistant's copy of the defaults comes from. `defaults_copied_from` and `defaults_installed` give both versions.
 - `render_defaults_error` says why GreenShift's defaults could not be worked out. No setting then has the label `greenshift_render_default`.
 
-To see all settings of such a block with the defaults filled in, and the query they lead to, the AI uses [`indigetal/greenshift-query`](#indigetalgreenshift-query).
+To see all settings of such a block with the defaults filled in, and the query they lead to, the AI uses [`indigetal/greenshift-query`](#indigetalgreenshift-query). To check the fields and options that the blocks read, it uses [`indigetal/greenshift-bindings`](#indigetalgreenshift-bindings).
 
 **Example** (shortened, with placeholder ids):
 
@@ -420,6 +422,25 @@ To see all settings of such a block with the defaults filled in, and the query t
   }]
 }
 ```
+
+### What GreenShift blocks read
+
+`greenshift_bindings` lists the fields, options and other stored names that a GreenShift block reads. It shows names and settings, never the stored values. For example, an element that shows the title of the current post has:
+
+```json
+"greenshift_bindings": [{
+  "kind": "post_field", "key": "post_title", "attribute": "dynamictext.dynamicPostData",
+  "extra": { "type": "postdata", "data": "post_title", "source": "latest_item", "gate": "post_field" }
+}]
+```
+
+- `kind`, `key`, `attribute` and `extra` mean the same as in `indigetal/greenshift-bindings`. See [What is read](#what-is-read) and [Details in `extra`](#details-in-extra).
+- `gate` in `extra` names the GreenShift check that applies to the name. It does not say whether GreenShift allows the name.
+- These are names only, not checked. To find out whether GreenShift allows a name, whether Meta Box knows the field, and whose value it is, ask the AI to use [`indigetal/greenshift-bindings`](#indigetalgreenshift-bindings).
+- A block without `greenshift_bindings` can still be dynamic, because some settings are not covered. See [What an empty list does not prove](#what-an-empty-list-does-not-prove).
+- When `max_depth` leaves out blocks, their bindings are left out too.
+- With `block_id`, a `repeater_path` in `extra` can point to a repeater outside the returned blocks.
+- If a block has `attrs: null`, its saved settings could not be read. It then has no `greenshift_bindings`, or, for a Meta block or a repeater, one with the problem `no_key`.
 
 ### Patterns and depth
 
@@ -850,7 +871,7 @@ Nested fields stay inside their parent group and are not listed.
 | `from`, `to` | The post type of that side, or `user`, `term` or `model` when the side is not a post. |
 | `field_id` | `{id}_to` on the from side and `{id}_from` on the to side. That id also appears in `fields` when that side registered a box. A reciprocal relationship registers only the from box, so `{id}_from` is listed here and not in `fields`. |
 
-**Never returned:** saved field values (the numbers or text entered on a post). Use `indigetal/get-object` to read those.
+**Never returned:** saved field values (the numbers or text entered on a post). Use `indigetal/get-object` to read those. To see which GreenShift blocks of a post read these fields, use [`indigetal/greenshift-bindings`](#indigetalgreenshift-bindings).
 
 **Example:** `{"post_type": "doc"}` (values are placeholders):
 
@@ -1173,7 +1194,7 @@ Sometimes GreenShift's code would write to your site, read private data, or need
 
 - Callbacks on the hooks in `not_applied` are listed and not run. A listed callback is not a problem: it means "this code could change the query". The AI can read it with [`indigetal/read-code`](#indigetalread-code). Callbacks that are added only while a real page is shown may be missing.
 - Callbacks on ordinary reads of terms, custom fields and options do run. Site Assistant itself writes nothing to your database, but it cannot stop another plugin's callback there from doing so.
-- It explains the query, not the display. A card template, a filter panel, or a condition that hides the block is not taken into account.
+- It explains the query, not the display. A card template, a filter panel, or a condition that hides the block is not taken into account. To see which fields the cards read, use [`indigetal/greenshift-bindings`](#indigetalgreenshift-bindings).
 - It does not check that the block is shown at `url`. Use [`indigetal/describe-url`](#indigetaldescribe-url) to see which Content Block applies there.
 
 ### Errors
@@ -1188,3 +1209,209 @@ Sometimes GreenShift's code would write to your site, read private data, or need
 | `indigetal_assistant_greenshift_prepare_failed` | GreenShift's code could not process the block's saved values. |
 
 The [URL errors of `indigetal/describe-url`](#errors-7) can occur as well. A missing `post_id` or `block_id`, a `limit` outside 1–500 and any other input field are rejected before it runs.
+
+## `indigetal/greenshift-bindings`
+
+Lists the fields, options and other stored names that the GreenShift blocks of a post read, also inside synced patterns. For each one it says where the value comes from, whose value it is, and whether GreenShift, Meta Box and MB Relationships know the name. It returns names and settings, never the stored value itself.
+
+Questions it answers: "Which custom field does this block read, and does that field exist for docs?", "Does this text come from the card's post, the page, the author or the visitor?", "Does this grid's relationship fit the post types it lists?" For "Why is this text empty?" it gives possible causes, not proof, because it does not look at the value. The AI can read a post's values with [`indigetal/get-object`](#indigetalget-object).
+
+Name the post, template or pattern in your question, for example: "In the Docs Archive template, which fields do the cards read?" The AI reads what is saved, so save your changes in the editor first.
+
+**Input:**
+
+| Field | Required | Contents |
+|---|---|---|
+| `post_id` | yes | The post, template or pattern that holds the blocks. |
+| `block_id` | no | A GreenShift block id, such as `gsbp-example`. Returns the bindings of all blocks with this id and of the blocks inside them. |
+| `limit` | no | Most bindings to return, 1–500. Default 100. |
+
+**Output:**
+
+| Field | Contents |
+|---|---|
+| `post_id`, `post_type` | The post that was read. |
+| `bindings` | `total`, `truncated` and `items`. Each item is one name that one block setting reads, so a block can have several. |
+| `notes`, `owners`, `meta_box`, `relationship`, `context_basis` | The meaning, in plain words, of each code with that name in the returned items. `context_basis` explains `basis`. When `truncated` is `true`, codes of the items left out are not explained. |
+| `patterns_not_read` | The paths of patterns that are nested too deep to read. If it is not empty, the list of bindings is incomplete. |
+
+Each item in `bindings`:
+
+| Field | Contents |
+|---|---|
+| `path`, `block`, `gs_id` | Where the block is, its type, and its GreenShift id or `null`. `path` is the same as in [`indigetal/inspect-blocks`](#indigetalinspect-blocks). |
+| `kind`, `key`, `attribute` | What is read, the name to look up, and the block setting it comes from. `key` is `null` when no usable name is saved, and for API requests. |
+| `extra` | Details of the setting. See [Details in `extra`](#details-in-extra). |
+| `context`, `listed_posts` | The post types that are read. See [Whose value it is](#whose-value-it-is). |
+| `owners`, `notes` | Codes for whose value it is, and for things to keep in mind. |
+| `gate` | What GreenShift's own check says about the name. See [GreenShift's own check](#greenshifts-own-check). |
+| `meta_box` | Only for the kind `post_meta`. See [Meta Box fields](#meta-box-fields). |
+| `relationship` | Only for the kind `relationship`. See [Relationships](#relationships). |
+
+**Example** (shortened; values are placeholders): `{"post_id": 123, "block_id": "gsbp-example"}`
+
+```json
+{
+  "bindings": {
+    "total": 1,
+    "truncated": false,
+    "items": [{
+      "path": [0, 0], "block": "greenshift-blocks/meta", "gs_id": "gsbp-example",
+      "kind": "post_meta", "key": "doc_subtitle", "attribute": "field",
+      "extra": { "type": "custom", "source": "latest_item", "gate": "post_meta" },
+      "context": { "post_types": ["doc"], "basis": "grid_type_may_change" },
+      "owners": ["current_post"],
+      "notes": [],
+      "gate": "allowed",
+      "meta_box": { "context": {
+        "field": "doc_subtitle", "status": "registered",
+        "registered_for": { "doc": { "type": "text", "clone": false, "storage": "RWMB_Post_Storage" } }
+      } }
+    }]
+  },
+  "context_basis": { "grid_type_may_change": "This is the post type saved in the grid, but the grid follows the page. …" }
+}
+```
+
+In plain words: this block is inside a grid of docs. It reads the custom field `doc_subtitle` of each card's post, GreenShift allows that name, and Meta Box has the field for docs. If the text is still empty, check whether the field is filled in on that doc.
+
+### What is read
+
+| Kind | What the block reads |
+|---|---|
+| `post_meta` | A custom field of a post. |
+| `post_field` | A built-in field of a post, such as its title or excerpt. |
+| `user_meta`, `user_field` | A custom or a built-in field of a user's profile. |
+| `term_meta` | A custom field of a term, such as a category. |
+| `taxonomy` | A taxonomy, whose terms are shown or compared. |
+| `option`, `transient` | A site option or a field on an options page, or a value that WordPress stores for a limited time. |
+| `query_string` | The part of the page's address after `?`. |
+| `relationship` | A relationship from MB Relationships. |
+| `repeater_row` | A part of the row that a repeater is showing. |
+| `remote_request` | An API request. Its address, headers and body are not shown. |
+
+### Details in `extra`
+
+| Field | Contents |
+|---|---|
+| `type`, `source`, `data`, `data_source` | Choices saved in the block. `source` `latest_item` means the current post, not the newest one. |
+| `base_key`, `trimmed_key` | The name before a part in brackets, and the name without spaces around it. |
+| `post_id`, `term_id`, `newest_of`, `fallback`, `fallback_post_id`, `post_type` | The chosen post or term, the type whose newest post is read, what is used if there is no such post, the post used if there is no current one, and the type in a page list. |
+| `read_from`, `side` | Whose value it is in grids, page lists and visibility blocks, and the side of a relationship where the current post is. |
+| `terms`, `terms_on_term_archive` | Which terms a repeater shows, and which ones it shows on a term archive instead. |
+| `match` | `contains` or `regex`: `key` is text or a pattern that a visibility block searches for in the whole query string, not the name of a parameter. |
+| `repeater_path`, `repeater_field`, `used_when`, `without_row`, `also_read`, `depends_on` | How a repeater's row is used. See [Repeaters and API requests](#repeaters-and-api-requests). |
+| `remote_http_at_render`, `url`, `cache` | For an API request only. |
+| `gate` | Which of GreenShift's checks applies, or `none`. The result is in the item's own `gate`. |
+| `problem` | What is missing or unusable. See the next table. |
+
+Most of these problems can be fixed in the editor: open the post or template, select the block and check its dynamic settings.
+
+| Problem | Meaning |
+|---|---|
+| `no_key` | No name is saved. GreenShift counts `0` as empty too, except as a relationship id. |
+| `invalid_key` | What is saved cannot be used as a name. |
+| `no_post`, `no_term` | The setting needs a post or a term, and has none that it can use. |
+| `plugin_missing` | A repeater reads an options page of ACF or ASE, and that plugin is not active. |
+| `no_url`, `invalid_url` | No address is saved for an API request, or it cannot be used. |
+| `no_repeater`, `row_not_passed` | The block reads a repeater's row, but no repeater is around it, or the block has no saved `repeaterField`, so GreenShift gives it no row. |
+
+### Whose value it is
+
+- `context.post_types` lists the types of the post that is read. `null` means that the type is unknown. An empty list means that no post is read, for example for an option. `basis` says how the type was found.
+- `listed_posts` appears when both the current post and the posts of a grid matter. It is the same information for the grid's posts.
+- `owners` lists whose value it is, in the order GreenShift reads them, for example `current_post`, `visitor` or `current_term`. Inside a grid, the current post is the card's post.
+- Where these texts say "grid", an advanced listing is meant too.
+
+The ability does not know the page's address, so the type can depend on where the blocks are shown: `pattern_placement` is a pattern, `block_conditions_unclear` a Content Block whose conditions do not settle the type, `grid_type_may_change` a grid that follows the page, and `nested_grid` a grid with another grid inside it. To see the posts of one grid on one page, ask about it with [`indigetal/greenshift-query`](#indigetalgreenshift-query).
+
+These notes most often explain a wrong or empty value:
+
+- `term_archive_only`: the block reads the term of the current query, not the terms of the post or card.
+- `term_instead_of_post`: on a term archive, the terms of that archive are used instead of the post's.
+- `missing_sub_key`: if the row lacks the part in brackets, the result can be a larger value than intended.
+- `saved_href_kept`: a link with a saved address keeps it, even when its dynamic value is found.
+- `api_address_elsewhere`: no API address is saved where this block looks for it.
+- `key_escaped`: the name has a character such as `&`, which GreenShift changes before it looks the name up. `allowed` and `blocked` are then not certain.
+
+### GreenShift's own check
+
+| `gate` | Meaning |
+|---|---|
+| `allowed` | GreenShift accepts this name. It does not mean that the field exists or has a value. |
+| `blocked` | GreenShift refuses to read this name. |
+| `not_gated`, `not_checked` | GreenShift has no such check for this setting, or there is no usable name to check. |
+| `greenshift_inactive`, `check_failed` | The GreenShift function that checks this is not available, for example because the Greenshift Query and Meta Addon is not active, or the check stopped with an error. The name may be allowed or not. |
+
+`blocked` has several causes. `gate` in `extra` says which check was used. Code on your site can change most of these checks.
+
+- `post_meta`, `user_meta`: the name looks secret, for example because it contains `token` or `password`, or it is one of WordPress's internal profile fields.
+- `post_field`, `user_field`: the name is not on GreenShift's list of built-in fields.
+- `option`, `transient`: the name looks secret, or GreenShift does not have it on its list. For options, the list holds some WordPress and WooCommerce settings; fields of an ACF or ACPT options page are accepted too. For transients it is empty. A developer can add names with the filters `greenshift_dynamic_allowed_options` and `greenshift_dynamic_allowed_transients`.
+- `acpt_option`: GreenShift could not find out under which option name the value is stored, so it reads nothing. ACPT may not be active, the name may be empty, incomplete or not registered in ACPT, or ACPT may have stopped with an error. The result does not say which. Check first that ACPT is active, then the name.
+
+### Meta Box fields
+
+`meta_box.context`, and `meta_box.listed_posts` if the field is also read from a grid's posts, each have `field` (the name looked up), `status` and `registered_for`: the post types that have the field, each with its `type`, `clone` and `storage`.
+
+| Status | Meaning, and what to check |
+|---|---|
+| `registered`, `registered_for_some` | Meta Box has the field for every post type read here, or only for some of them. It may still be empty on a post. |
+| `other_types_only` | It has the field, but not for a type read here. In wp-admin, open Meta Box's **Custom Fields** and check which post types the field group is for. |
+| `not_registered` | Meta Box has no post field with this name. Check the spelling, but this is not proof of a mistake: WordPress, your theme or another plugin can own the name. A field inside a group is not found under its own name, and term fields are not checked. |
+| `context_unknown` | It has the field, but the type read here is unknown. Compare it with `registered_for`. |
+| `no_key`, `no_post_read`, `metabox_inactive` | Nothing was compared: there is no usable name, no post is read, or Meta Box is not active. |
+
+If `storage` is not `RWMB_Post_Storage`, or `type` is `taxonomy`, the value is normally saved elsewhere, and GreenShift may not find it. The AI can list all fields of a post type with [`indigetal/metabox-content-model`](#indigetalmetabox-content-model).
+
+### Relationships
+
+For a grid that lists related posts, `relationship` has the `id` and its `status`:
+
+| Status | Meaning, and what to check |
+|---|---|
+| `registered` | MB Relationships has this relationship. |
+| `not_registered`, `no_id` | It has no relationship with this id, or no usable id is saved. On the real page MB Relationships then stops with a PHP error when the grid's query runs. In wp-admin, compare the id in the block with Meta Box's **Relationships**. |
+| `relationships_inactive` | MB Relationships is not active, so the grid lists posts of its type without this filter. |
+
+A `registered` one also has `from` and `to` (each with `object_type`, and `post_type` for posts), `reciprocal`, and a code for the current post (`context`) and for the grid's posts (`listed_posts`):
+
+| Code | Meaning |
+|---|---|
+| `type_fits`, `some_types_fit` | The relationship connects this type on that side, or some of these types. It does not show that any posts are connected. |
+| `other_type`, `not_posts` | It connects another post type there, or something else, such as users or terms, so no match is expected. A match can still happen: MB Relationships compares only id numbers. |
+| `side_unclear`, `type_unknown` | It does not name a usable type there, or the type of these posts is unknown, so they could not be compared. |
+
+### Repeaters and API requests
+
+- `used_when` `row_not_empty` reads the row of the repeater at `repeater_path`. `row_empty` is the block's own source, used only if the row is empty.
+- `without_row` says what happens without a row: the block's own setting is used (`own_source`, `saved_type`), it prints nothing (`prints_nothing`) or an empty marker (`prints_empty_marker`), or there is no link (`no_link`) or link title (`no_title`). `permalink` is where the link points if the block prints. `main_condition_true` means that a visibility block's main condition counts as met; its extra conditions can still hide it.
+- `also_read` `before_rows`: WordPress also renders blocks inside a repeater before its rows exist, and GreenShift drops that output. Their own source can be read, or an API called, even if the repeater shows nothing.
+- `remote_http_at_render` `possible` means that GreenShift may make an API request when the page is shown, not that it does. Site Assistant makes no request.
+
+### What an empty list does not prove
+
+An empty list means that Site Assistant found none of the settings it knows. It does not prove that the post has no dynamic content.
+
+- With `block_id`, it covers only that block and the blocks inside it. Other blocks of the post can still have bindings.
+- It covers one saved post, not a whole page. The header, the template and other Content Blocks on the same page are separate posts or files. Ask about them separately.
+- It covers GreenShift's settings only, not those of WordPress's own blocks or other plugins.
+- A block whose saved settings are damaged is read as if it had none. It can be missing here without a warning, is not found by its id, or shows `no_key`. In [`indigetal/inspect-blocks`](#indigetalinspect-blocks) such a block has `attrs: null`.
+
+These GreenShift settings are not covered:
+
+- **Text:** site name, archive titles, and generated dates such as today or the current year (saved post dates are covered); the dynamic title and image blocks; `{CUSTOM:}` placeholders outside a page list, and `{{...}}` placeholders.
+- **Media and controls:** dynamic images and backgrounds, button and container links, button labels, counters, galleries, 360 images, 3D models, Spline scenes, progress bars, countdowns and videos.
+- **Grids and products:** a grid's `query_filters`, `tax_name` and `meta_key`; product attributes.
+- **Repeaters:** the sources `comments` and `ce`, some `users` sources, and the `meta_key` and `cross_` settings of the source `taxonomy`.
+- **Visibility blocks:** the checks `by_cookie` and `post_type` (with its `tax_name`), and extra conditions of type `repeater`, which count as true.
+
+Two things are not known, so check the page itself: where ASE looks for the option of a repeater that reads an ASE options page, and what ACF and ASE return when a repeater has no post to read from, for example because no post of the chosen type is published.
+
+### Errors
+
+| Code | When |
+|---|---|
+| `indigetal_assistant_not_found` | No post has that id, or no block with that id was found in the post or its synced patterns. A block in a pattern that is nested too deep to read gives this error too. |
+
+A post without bindings is not an error; it returns an empty list. A missing `post_id`, an empty `block_id`, a `limit` outside 1–500 and any other input field are rejected before it runs.

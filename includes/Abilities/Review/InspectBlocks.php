@@ -9,6 +9,7 @@ namespace Indigetal\SiteAssistant\Abilities\Review;
 
 use Indigetal\SiteAssistant\Abilities\Ability;
 use Indigetal\SiteAssistant\Support\BlockParser;
+use Indigetal\SiteAssistant\Support\GreenShift\Bindings;
 use Indigetal\SiteAssistant\Support\GreenShift\GridPreparation;
 use Indigetal\SiteAssistant\Support\Redactor;
 use WP_Error;
@@ -28,7 +29,7 @@ final class InspectBlocks extends Ability {
 	}
 
 	public function description(): string {
-		return __( 'Reads a post\'s saved block tree with secret block attributes masked. greenshift_render_default marks a setting that is not saved and gets its value from GreenShift\'s code; defaults_unverified means that GreenShift Query\'s version differs from the one those values were copied from. renders_as is what WordPress uses instead of a saved value that the block\'s schema rejects, before block bindings and other changes made while the page is built. block_id returns all matches, depth-first. max_depth limits children relative to each returned root; children_truncated marks omitted children with reason max_depth or pattern_depth_limit. A missing post or block returns not_found.', 'indigetal-site-assistant' );
+		return __( 'Reads a post\'s saved block tree with secret block attributes masked. greenshift_render_default marks a setting that is not saved and gets its value from GreenShift\'s code; defaults_unverified means that GreenShift Query\'s version differs from the one those values were copied from. renders_as is what WordPress uses instead of a saved value that the block\'s schema rejects, before block bindings and other changes made while the page is built. block_id returns all matches, depth-first. max_depth limits children relative to each returned root; children_truncated marks omitted children with reason max_depth or pattern_depth_limit. greenshift_bindings lists the names of the fields, options and other stored keys that a GreenShift block reads, never their values: kind is what is read, key the name to look up (null if none is usable, or if it is withheld, as for remote_request) and attribute the setting it comes from. In its extra, gate names the GreenShift check that applies to the key, not its result, and source latest_item means the current post, not the newest one. A block without greenshift_bindings can still be dynamic: not every setting is covered. To learn whether GreenShift allows a name, whether Meta Box knows it, whose value it is and what the other codes in extra mean, use indigetal/greenshift-bindings. A missing post or block returns not_found.', 'indigetal-site-assistant' );
 	}
 
 	public function input_schema(): array {
@@ -61,7 +62,7 @@ final class InspectBlocks extends Ability {
 		if ( ! $post instanceof WP_Post ) {
 			return $this->error( 'not_found', __( 'No post with that id.', 'indigetal-site-assistant' ) );
 		}
-		$tree = BlockParser::parse( $post->post_content );
+		$tree = self::add_bindings( BlockParser::parse( $post->post_content ), array() );
 		if ( isset( $input['block_id'] ) ) {
 			$matches = array();
 			$occurrence = 0;
@@ -81,10 +82,27 @@ final class InspectBlocks extends Ability {
 		if ( isset( $input['max_depth'] ) ) {
 			$tree = $this->trim_depth( $tree, (int) $input['max_depth'] );
 		}
-		return array(
+		$result = array(
 			'post_id' => $post->ID,
 			'tree'    => $this->label_nodes( $tree ),
 		);
+		array_walk_recursive( $result, static function ( mixed &$value ): void { // A saved 1e999 becomes INF, which JSON cannot hold.
+			$value = is_float( $value ) && ! is_finite( $value ) ? '[number out of range: ' . var_export( $value, true ) . ']' : $value;
+		} );
+		return $result;
+	}
+
+	/** Add what each GreenShift block reads. Runs on the whole tree, before it is filtered, cut or labeled: a binding depends on the repeater around the block. No key if none was found, because an empty list would look like proof. */
+	private static function add_bindings( array $nodes, array $repeater ): array {
+		foreach ( $nodes as &$node ) {
+			$bindings = Bindings::extract( $node, $repeater );
+			if ( $bindings ) {
+				$node['greenshift_bindings'] = array_map( static fn( array $binding ): array => array_diff_key( $binding, array( 'path' => true, 'block' => true, 'gs_id' => true ) ), $bindings );
+			}
+			$node['inner_blocks'] = self::add_bindings( $node['inner_blocks'], Bindings::inner_repeater( $node, $repeater ) );
+		}
+		unset( $node );
+		return $nodes;
 	}
 
 	/** Cut child trees at the requested depth, marking nodes with omitted children. */
