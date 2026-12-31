@@ -29,7 +29,7 @@ final class InspectBlocks extends Ability {
 	}
 
 	public function description(): string {
-		return __( 'Reads a post\'s saved block tree with secret block attributes masked. greenshift_render_default marks a setting that is not saved and gets its value from GreenShift\'s code; defaults_unverified means that GreenShift Query\'s version differs from the one those values were copied from. renders_as is what WordPress uses instead of a saved value that the block\'s schema rejects, before block bindings and other changes made while the page is built. block_id returns all matches, depth-first. max_depth limits children relative to each returned root; children_truncated marks omitted children with reason max_depth or pattern_depth_limit. greenshift_bindings lists the names of the fields, options and other stored keys that a GreenShift block reads, never their values: kind is what is read, key the name to look up (null if none is usable, or if it is withheld, as for remote_request) and attribute the setting it comes from. In its extra, gate names the GreenShift check that applies to the key, not its result, and source latest_item means the current post, not the newest one. A block without greenshift_bindings can still be dynamic: not every setting is covered. To learn whether GreenShift allows a name, whether Meta Box knows it, whose value it is and what the other codes in extra mean, use indigetal/greenshift-bindings. A missing post or block returns not_found.', 'indigetal-site-assistant' );
+		return __( 'Reads a post\'s saved block tree with secret block attributes masked. greenshift_render_default marks a setting that is not saved and gets its value from GreenShift\'s code; defaults_unverified means that GreenShift Query\'s version differs from the one those values were copied from. html_not_checked marks a setting that is not saved and that the block keeps in its HTML, if it has a value: this ability did not read that HTML, so use indigetal/get-object for the raw content of the post or synced pattern in which the block is saved. renders_as is what WordPress uses instead of a saved value that the block\'s schema rejects, before block bindings and other changes made while the page is built. block_id returns all matches, depth-first. max_depth limits children relative to each returned root; children_truncated marks omitted children with reason max_depth or pattern_depth_limit. greenshift_bindings lists the names of the fields, options and other stored keys that a GreenShift block reads, never their values: kind is what is read, key the name to look up (null if none is usable, or if it is withheld, as for remote_request) and attribute the setting it comes from. In its extra, gate names the GreenShift check that applies to the key, not its result, and source latest_item means the current post, not the newest one. A block without greenshift_bindings can still be dynamic: not every setting is covered. To learn whether GreenShift allows a name, whether Meta Box knows it, whose value it is and what the other codes in extra mean, use indigetal/greenshift-bindings. For a query grid (greenshift-blocks/querygrid) or advanced listing (greenshift-blocks/advanced-listing), saved settings such as the name of its data_source do not show which posts it lists; to check its query on a page, use indigetal/greenshift-query with that page\'s url. A missing post or block returns not_found.', 'indigetal-site-assistant' );
 	}
 
 	public function input_schema(): array {
@@ -154,9 +154,15 @@ final class InspectBlocks extends Ability {
 						isset( $render[ $key ] ) => array( 'source' => 'greenshift_render_default', 'value' => $render[ $key ] ),
 						default => array( 'source' => 'unset' ),
 					};
+					// Kept in the block's HTML, not in its settings. The schema of core/html does not say so. renders_as must not use this: WordPress does not read the HTML either.
+					$in_html = static fn( int|string $key ): bool => isset( $schema[ $key ]['source'] ) ? 'meta' !== $schema[ $key ]['source'] : 'core/html' === $name && 'content' === $key;
 					foreach ( array_unique( array_merge( array_keys( $schema ), array_keys( $attrs ), array_keys( $render ) ) ) as $key ) {
 						$saved          = array_key_exists( $key, $attrs );
-						$labels[ $key ] = $saved ? array( 'source' => 'saved', 'value' => $attrs[ $key ] ) : $unsaved( $key );
+						$labels[ $key ] = match ( true ) {
+							$saved => array( 'source' => 'saved', 'value' => $attrs[ $key ] ),
+							$in_html( $key ) => array( 'source' => 'html_not_checked' ),
+							default => $unsaved( $key ),
+						};
 						// The same test as core's prepare_attributes_for_render(). A masked value is not the saved one, so it cannot be tested.
 						if ( $saved && isset( $schema[ $key ] ) && $type->is_dynamic() && ! str_contains( (string) wp_json_encode( $attrs[ $key ] ), Redactor::MASK )
 							&& is_wp_error( rest_validate_value_from_schema( $attrs[ $key ], $schema[ $key ], $key ) ) ) {

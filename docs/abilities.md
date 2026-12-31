@@ -386,13 +386,19 @@ A saved number that is too large to return is replaced by a text such as `[numbe
 For registered block types, `attrs` includes every registered attribute and every saved key, including saved keys absent from the schema. Each has a `source`:
 
 - `saved`: the value is present in the saved block. The editor may have saved it automatically; it does not necessarily mean someone changed it deliberately.
+- `html_not_checked`: the key was not saved with the block's settings, and the block's registered schema says that its value is kept in the block's HTML. Examples are the text of a button and the alternative text of an image. The content of a Custom HTML block has this label too. The label has no value, because this ability did not read the HTML. It does not say that the HTML contains a value. It comes before the labels below, so a default of such a key is not shown.
 - `schema_default`: the key was not saved and the block's server-side registered schema supplies the value.
 - `greenshift_render_default`: only for GreenShift's query grid and advanced listing. The key was not saved and the schema has no default, but GreenShift's code supplies this value when it builds the block. For example, a grid without a saved `data_source` uses `cat`.
-- `unset`: the key was not saved, and neither the schema nor, for those two blocks, GreenShift's code supplies a value. The editor may still show its own default.
+- `unset`: the key was not saved, `html_not_checked` does not apply, and neither the schema nor, for those two blocks, GreenShift's code supplies a value. The editor may still show its own default.
 
-The `saved` label describes what is stored, not what the page uses. WordPress can reject a saved value when it builds the page, for example a number where the block expects text. Such a setting also has `renders_as`: the label it would have if it had not been saved. So `"source": "saved", "value": 1` with `renders_as` `"0"` means that 1 is stored, but the block falls back to `"0"`.
+To read a value labeled `html_not_checked`, the AI uses [`indigetal/get-object`](#indigetalget-object) with the id of the post in which the block is saved, and looks in the raw content. For a block inside a synced pattern, that is the pattern's post id, given in the block's own `source`. A pattern registered by a theme or plugin is not a post, so `indigetal/get-object` cannot read it.
+
+For the **HTML anchor** setting, `unset` does not prove that the block has no anchor. A block's HTML can contain an `id` that is missing from its saved settings, and the registered schema of most blocks does not point to the HTML for it.
+
+The `saved` label describes what is stored, not what the page uses. WordPress can reject a saved value when it builds the page, for example a number where the block expects text. Such a setting also has `renders_as`: what WordPress uses instead, with the label `schema_default`, `greenshift_render_default` or `unset`. So `"source": "saved", "value": 1` with `renders_as` `"0"` means that 1 is stored, but the block falls back to `"0"`.
 
 - `renders_as` appears only for blocks that are built when the page is shown. Block bindings and other code can still change the value afterwards.
+- `renders_as` is never `html_not_checked`, because WordPress does not read the HTML to replace a rejected value. The block's HTML can still contain another value.
 - A masked value is not checked, so a rejected one has no `renders_as`.
 - Editor defaults can also differ from the registered schema.
 
@@ -401,7 +407,7 @@ Two more keys can appear on a query grid or advanced listing:
 - `defaults_unverified` is `true` when your version of the Greenshift Query and Meta Addon is not the one Site Assistant's copy of the defaults comes from. `defaults_copied_from` and `defaults_installed` give both versions.
 - `render_defaults_error` says why GreenShift's defaults could not be worked out. No setting then has the label `greenshift_render_default`.
 
-To see all settings of such a block with the defaults filled in, and the query they lead to, the AI uses [`indigetal/greenshift-query`](#indigetalgreenshift-query). To check the fields and options that the blocks read, it uses [`indigetal/greenshift-bindings`](#indigetalgreenshift-bindings).
+To see all settings of such a block with the defaults filled in, and the query they lead to, the AI uses [`indigetal/greenshift-query`](#indigetalgreenshift-query). The saved settings, such as the source chosen under **Data query**, do not show which posts the block lists, because that can depend on the page. The AI should therefore check the block's query for the page you ask about. Other code on the site can still change the posts that visitors see. To check the fields and options that the blocks read, it uses [`indigetal/greenshift-bindings`](#indigetalgreenshift-bindings).
 
 **Example** (shortened, with placeholder ids):
 
@@ -942,7 +948,7 @@ The output is data for the AI, not a report for you to read. Ask your question i
 | `global_post_id` | The post WordPress starts the template with, or `null`. |
 | `template` | The [theme file](#the-template-file), with `blocksy`, `greenshift` and `blocksy_canvas_runs`. |
 | `stopped` | Only for a REST API address. The fields from `conditionals` to `template` are then missing, because WordPress would answer with REST data instead of a page. |
-| `note` | Only when the address sets the `random` query variable. WordPress may then redirect or return a 404, which is not simulated. |
+| `note` | A warning that the real page may differ, only in two cases. If both apply, it holds both texts. When the address sets the `random` query variable, WordPress may redirect or return a 404. When `is_404` is `true`, WordPress [may redirect the address](#what-it-cant-see-1) instead of showing a 404. Neither is simulated. |
 
 **Limits:** `limit` applies to each callback list, `template.candidates`, the Blocksy lists and the GreenShift lists. Each has `total`, `truncated` and `items`. `post_ids` holds at most the first 20 posts, whatever the `limit`.
 
@@ -1063,6 +1069,8 @@ Plugins can change a request at many points. The simulation leaves out the callb
 
 - `do_parse_request`, `request` and `parse_request` are always listed, even when empty. Other hooks are listed only when they have callbacks.
 - `template_redirect` callbacks are in the order they run, before the template is chosen. Any of them may redirect or end the request, so the real page can differ from everything reported under `template`.
+- An address reported as a 404 may be a redirect on the real site. WordPress can send an address such as `/?p=ID` to the post's own address, and can guess an address when the end of it is missing. The `note` says so when WordPress's own redirect callback, `redirect_canonical`, is attached. It does not say whether a redirect will happen, or where to. Open the address in a browser to be sure.
+- With permalinks turned on, WordPress also redirects shortcuts such as `/login/` and `/admin/`, through another callback, `wp_redirect_admin_locations`. They are reported as a 404 too.
 - A sitemap address may look like an ordinary page, with `is_home` `true`, when a plugin serves the sitemap from a callback that was not run. It can also still become a 404 on `template_redirect`.
 - Callbacks on ordinary reads of terms, custom fields and options do run, and are not listed. Site Assistant itself writes nothing to your database, but it cannot stop another plugin's callback there from doing so.
 - Callbacks that are added only while a real page is shown may be missing from the lists, as with [`indigetal/inspect-hook`](#what-it-cant-see).

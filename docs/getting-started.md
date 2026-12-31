@@ -51,9 +51,7 @@ A request without credentials gets 401. A user without `indigetal_assistant_revi
 
 The recommended client for a local site is Claude Code in your IDE. This is the one step that uses a terminal: Claude Code is set up from the command line, not from WordPress.
 
-Your computer must trust the local site's HTTPS certificate. If Claude Code reports `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, it does not; steps for this will be added to this guide. Never turn off certificate checking.
-
-In your IDE's terminal, run these three lines. They are tested in zsh, the default shell on macOS; other shells are not yet tested. Choose any server name in place of `indigetal-site-assistant`.
+In your IDE's terminal, go to the project you open in the IDE and run these three lines. They are tested in zsh, the default shell on macOS; other shells are not yet tested. Choose any server name in place of `indigetal-site-assistant`.
 
 ```zsh
 read -rs "P?indigetal-assistant app password: "; echo
@@ -63,11 +61,30 @@ claude mcp add --transport http indigetal-site-assistant https://<your-site>/wp-
 
 - The first line asks for the application password without showing it, so it stays out of the screen and the shell history. Don't change it to `read -p`, which fails in zsh.
 - The second line builds the header value: the username and password in Base64.
-- The third line adds the server in Claude Code's default local scope. Don't add `--scope project`; the server is meant for you alone, not for a project's shared config.
+- The third line adds the server in Claude Code's default local scope: for you alone, and only for this project. In a Git repository, that is the whole repository. Outside Git, it is only the folder in which you ran the command, not its subfolders. Don't add `--scope project`, which puts the server in a project's shared config.
 
 Claude Code stores the header in your user config, `~/.claude.json`, under the project. Base64 is an encoding, not encryption, so treat that file's header like the password itself.
 
-To check the connection, start a new Claude Code session in your IDE and run `/mcp`. The server is listed with its tools, such as `indigetal-get-environment` (not yet tested in an IDE).
+To check the connection, start a new Claude Code session in your IDE and run `/mcp`. The server is shown as connected, with its tools, such as `indigetal-get-environment`.
+
+### If Claude Code does not trust the certificate
+
+You need this only if Claude Code reports `UNABLE_TO_VERIFY_LEAF_SIGNATURE`. Local sites often use a certificate that the local site tool made itself, and Claude Code can refuse it even when your browser accepts it.
+
+1. Find the site's certificate file. Your local site tool's documentation says where it is. Use the certificate, never the private key, which is often a `.key` file beside it.
+2. Open `~/.claude/settings.json`, or create it. Add the setting below with the full path of your certificate file; a path that starts with `~` does not work. Keep everything else that is in the file. If it already has an `env` part, add the line there.
+
+   ```json
+   {
+     "env": {
+       "NODE_EXTRA_CA_CERTS": "/full/path/to/your-site.crt"
+     }
+   }
+   ```
+
+3. Start a new Claude Code session and run `/mcp` again.
+
+Claude Code then trusts this certificate as well, and still checks every certificate. Never turn off certificate checking.
 
 ## 7. Other sites (not yet tested)
 
@@ -78,11 +95,13 @@ For a site that is not local, follow the MCP Adapter's [site-owner guide](https:
 - **401 `rest_forbidden`:** the password was empty or mistyped, or the username is wrong. Run the three lines in step 6 again. The adapter's site-owner guide also covers hosts that strip the Authorization header.
 - **403 `rest_forbidden`:** the user does not have `indigetal_assistant_review`. Check that its role is Indigetal Site Assistant (step 3).
 - **404 `rest_no_route` at the endpoint:** check that the MCP Adapter is active.
-- **`UNABLE_TO_VERIFY_LEAF_SIGNATURE`:** your computer does not trust the site's certificate (step 6).
+- **`UNABLE_TO_VERIFY_LEAF_SIGNATURE`:** Claude Code does not trust the site's certificate. See "If Claude Code does not trust the certificate" in step 6.
+- **`ERR_TLS_CERT_ALTNAME_INVALID`:** the certificate is for another site name. Check the address you entered. If it is right, the site needs a certificate for that name. Trusting the certificate, as in step 6, does not help.
+- **The server is missing from `/mcp`:** you probably added it in another project. Run the three lines in step 6 again in the project you have open.
 
 ## Removing Site Assistant
 
 1. On **Plugins**, deactivate Site Assistant. Deactivating keeps its role and capabilities, so users keep their role.
 2. Click **Delete**. Deleting runs Site Assistant's uninstall, which removes the role, both Site Assistant capabilities from every role, and its option.
 3. The `indigetal-assistant` user and its application passwords remain. Revoke the passwords, then delete the user under **Users**.
-4. Remove the server from Claude Code with `claude mcp remove <server name>` (not yet tested).
+4. Remove the server from Claude Code: in the project where you added it, run `claude mcp remove <server name>`.

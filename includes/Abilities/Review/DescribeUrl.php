@@ -133,8 +133,16 @@ final class DescribeUrl extends Ability {
 			$template['greenshift'][ $key ] = $list( $template['greenshift'][ $key ] );
 		}
 		$result['template'] = map_deep( $template, $scrub );
+		$notes              = array();
 		if ( isset( $request['query_vars']['random'] ) ) {
-			$result['note'] = __( 'The random query variable is set. WordPress may redirect to a random post or return a 404 instead, or redirect a search to the same search without random. This step (handle_random) was not simulated. WordPress ignores random for robots.txt, favicon, sitemap, feed and trackback URLs, and when random redirects are turned off.', 'indigetal-site-assistant' );
+			$notes[] = __( 'The random query variable is set. WordPress may redirect to a random post or return a 404 instead, or redirect a search to the same search without random. This step (handle_random) was not simulated. WordPress ignores random for robots.txt, favicon, sitemap, feed and trackback URLs, and when random redirects are turned off.', 'indigetal-site-assistant' );
+		}
+		// The whole list, not the one that limit shortens. The key is missing when the hook has no callbacks.
+		if ( $result['conditionals']['is_404'] && in_array( 'redirect_canonical', array_column( $redirect['template_redirect'] ?? array(), 'name' ), true ) ) {
+			$notes[] = __( 'WordPress may redirect this address instead of showing a 404, for example /?p=ID to the address of that post, or an address whose end is missing to one that it guesses. This step (redirect_canonical) was not simulated. Open the real address to be sure.', 'indigetal-site-assistant' );
+		}
+		if ( $notes ) {
+			$result['note'] = implode( ' ', $notes );
 		}
 		return $result;
 	}
