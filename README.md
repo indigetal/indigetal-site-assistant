@@ -24,9 +24,8 @@ Version 0.1.0 is an early release with thirteen abilities: `indigetal/get-enviro
 Activating Site Assistant:
 
 - creates the role `indigetal_assistant` ("Indigetal Site Assistant") with the capabilities `read` and `indigetal_assistant_review`, and gives administrators `indigetal_assistant_review`. It does not create a user: you create the review user yourself (see [Getting started](docs/getting-started.md)).
-- turns off the MCP Adapter's default server for as long as Site Assistant is active. If you use the default server for anything else, it will no longer be available.
 
-Activating the MCP Adapter also opens any MCP servers that your other active plugins create. See [Getting started](docs/getting-started.md).
+Activating the MCP Adapter also opens its own default server, and any MCP servers that your other active plugins create. Site Assistant has its own server and leaves the others as they are. See [Getting started](docs/getting-started.md) for what the review user can reach.
 
 ## Connect an AI client
 

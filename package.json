@@ -1,0 +1,10 @@
+{
+  "name": "indigetal-site-assistant",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-2.0-or-later",
+  "scripts": {
+    "check-committed": "test -z \"$(git status --porcelain -- indigetal-site-assistant.php uninstall.php includes)\" || { echo 'Commit your plugin changes first: the ZIP is built from the last commit.'; exit 1; }",
+    "package": "npm run check-committed && git archive --format=zip --prefix=indigetal-site-assistant/ -o indigetal-site-assistant.zip HEAD indigetal-site-assistant.php uninstall.php includes"
+  }
+}

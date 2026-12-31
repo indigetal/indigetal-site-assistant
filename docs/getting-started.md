@@ -7,7 +7,7 @@ This guide installs Indigetal Site Assistant, creates the user an AI client conn
 1. In wp-admin, go to **Plugins → Add Plugin** and search for **MCP Adapter**.
 2. Click **Install Now**, then **Activate**.
 
-Activating the MCP Adapter also opens any MCP servers that your other active plugins create. Review your plugins with that in mind. If you use WP-CLI, `wp mcp-adapter list` lists every server.
+Activating the MCP Adapter also opens its own default server, unless another plugin turns that off, and any MCP servers that your other active plugins create. Review your plugins with that in mind. If you use WP-CLI, `wp mcp-adapter list` lists every server.
 
 ## 2. Install Site Assistant
 
@@ -17,7 +17,8 @@ Activating the MCP Adapter also opens any MCP servers that your other active plu
 Activating Site Assistant:
 
 - creates the role **Indigetal Site Assistant** (`indigetal_assistant`) with the capabilities `read` and `indigetal_assistant_review`, and gives administrators `indigetal_assistant_review`. It does not create a user (see step 3).
-- turns off the MCP Adapter's default server for as long as Site Assistant is active.
+
+Site Assistant has its own MCP server. It leaves the MCP Adapter's default server and other plugins' servers as they are, and its abilities are not available through the default server.
 
 ## 3. Create the review user
 
@@ -26,6 +27,13 @@ Activating Site Assistant:
 3. Set **Role** to **Indigetal Site Assistant**, and click **Add User**.
 
 Never connect as an administrator. Administrators also hold `indigetal_assistant_review`, so the server accepts them, while this user has only `read` and `indigetal_assistant_review`.
+
+What this user can do:
+
+- **Site Assistant's tools only read.**
+- **Its role does not let it** create posts, upload files or change its own role.
+- **It can edit its own account,** like every WordPress user. That includes its email address and password, and creating application passwords for itself.
+- **It can reach the MCP Adapter's default server,** if that is on. There it can use what other plugins offer to any logged-in user. Each plugin decides that for its own abilities. For example, if you register Meta Box custom fields for users, this user may be able to change those fields on its own account.
 
 ## 4. Create an application password
 
@@ -36,6 +44,8 @@ WordPress offers application passwords on sites served over HTTPS or whose envir
 3. WordPress shows the password once. Store it in a password manager.
 
 Never paste an application password into a chat with the AI, into a project file, or into any config that is shared or committed. Create one password per computer, and click **Revoke** next to any you no longer use.
+
+If a password may have leaked, revoking it is not enough, because someone could have used it to create another one. Delete the `indigetal-assistant` user, then repeat steps 3 and 4.
 
 ## 5. The endpoint
 

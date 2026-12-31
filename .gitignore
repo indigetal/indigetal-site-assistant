@@ -7,3 +7,6 @@ references/
 .claude/
 .vscode/
 .agents/
+
+# Built by npm run package
+indigetal-site-assistant.zip
