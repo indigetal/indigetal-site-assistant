@@ -23,8 +23,9 @@ Site Assistant has its own MCP server. It leaves the MCP Adapter's default serve
 ## 3. Create the review user
 
 1. Go to **Users → Add User**.
-2. Enter the username `indigetal-assistant` and an email address.
-3. Set **Role** to **Indigetal Site Assistant**, and click **Add User**.
+2. Enter the username `indigetal-assistant` and an email address. Use one that no other user on the site has and that you control, because password resets go there.
+3. If you don't need the email to the new user, clear **Send the new user an email about their account**.
+4. Set **Role** to **Indigetal Site Assistant**, and click **Add User**.
 
 Never connect as an administrator. Administrators also hold `indigetal_assistant_review`, so the server accepts them, while this user has only `read` and `indigetal_assistant_review`.
 
@@ -57,9 +58,9 @@ https://<your-site>/wp-json/indigetal-site-assistant/mcp
 
 A request without credentials gets 401. A user without `indigetal_assistant_review` gets 403.
 
-## 6. Connect Claude Code (local site)
+## 6. Connect Claude Code
 
-The recommended client for a local site is Claude Code in your IDE. This is the one step that uses a terminal: Claude Code is set up from the command line, not from WordPress.
+The recommended client is Claude Code in your IDE. The steps are the same for a local site and for a site on the internet. This is the one step that uses a terminal: Claude Code is set up from the command line, not from WordPress.
 
 In your IDE's terminal, go to the project you open in the IDE and run these three lines. They are tested in zsh, the default shell on macOS; other shells are not yet tested. Choose any server name in place of `indigetal-site-assistant`.
 
@@ -76,6 +77,8 @@ claude mcp add --transport http indigetal-site-assistant https://<your-site>/wp-
 Claude Code stores the header in your user config, `~/.claude.json`, under the project. Base64 is an encoding, not encryption, so treat that file's header like the password itself.
 
 To check the connection, start a new Claude Code session in your IDE and run `/mcp`. The server is shown as connected, with its tools, such as `indigetal-get-environment`.
+
+To connect more than one site, run the three lines once for each site, each time with that site's address and application password. Give every connection a name that tells the sites apart, such as `my-site-local` and `my-site-live`, and name the one you mean in your question.
 
 ### If Claude Code does not trust the certificate
 
@@ -96,9 +99,9 @@ You need this only if Claude Code reports `UNABLE_TO_VERIFY_LEAF_SIGNATURE`. Loc
 
 Claude Code then trusts this certificate as well, and still checks every certificate. Never turn off certificate checking.
 
-## 7. Other sites (not yet tested)
+## 7. Web apps such as claude.ai (not yet tested)
 
-For a site that is not local, follow the MCP Adapter's [site-owner guide](https://github.com/WordPress/mcp-adapter/blob/trunk/docs/getting-started/site-owners.md). Use Site Assistant's endpoint from step 5 in place of the adapter's default server address, and connect as `indigetal-assistant`. That guide notes that web apps such as claude.ai cannot connect to the MCP Adapter today.
+This guide covers Claude Code. Connecting a web app such as claude.ai has not been tested. The MCP Adapter's [site-owner guide](https://github.com/WordPress/mcp-adapter/blob/trunk/docs/getting-started/site-owners.md) describes other clients. With any client, use Site Assistant's endpoint from step 5 in place of the adapter's default server address, and connect as `indigetal-assistant`.
 
 ## Troubleshooting
 
